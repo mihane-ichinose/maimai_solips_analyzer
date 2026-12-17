@@ -1,0 +1,5 @@
+.solips_cookie
+.venv
+.DS_Store
+/data/*
+!/data/maimai-songs.json

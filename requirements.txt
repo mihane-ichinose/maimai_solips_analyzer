@@ -1,0 +1,8 @@
+# HTTP requests / Solips API crawler
+requests
+
+# Dashboard
+streamlit
+pandas
+plotly
+playwright
