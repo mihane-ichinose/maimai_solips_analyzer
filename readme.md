@@ -15,6 +15,9 @@
 - **B50 排名卡片**：展示 B35 和 B15 排名，支持点击卡片跳转到对应的 Record Details。
 - **PNG 图片导出**：将完整 B50 排名导出为图片。
 
+## 示例B50生成图片
+![](img/sample-b50.png)
+
 ## 项目结构
 
 ```text
@@ -347,6 +350,3 @@ B50 排名页面，提供：
 | Requests | Solips API 请求 |
 | Playwright | B50 PNG 图片导出 |
 | Node.js | JavaScript Bundle 执行与曲库提取 |
-
-## 示例B50生成图片
-![](img/sample-b50.png)
