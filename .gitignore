@@ -3,3 +3,4 @@
 .DS_Store
 /data/*
 !/data/maimai-songs.json
+/maimai-dashboard*.html

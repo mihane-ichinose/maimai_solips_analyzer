@@ -34,6 +34,7 @@ maimai_solips_analyzer/
 │   └── dashboard.py            # Streamlit Dashboard
 ├── run_all.sh                # 获取数据、补全数据并启动 Dashboard
 ├── start_dashboard.sh        # 仅启动 Dashboard
+├── export_dashboard.sh       # 导出独立、可离线交互的 HTML Dashboard
 ├── data/
 │   ├── maimai-songs.json       # 本地歌曲数据库
 │   ├── maimai-playlog-details.json # 增量详情缓存
@@ -225,6 +226,22 @@ data/YYYYMMDD/maimai-b50.json
 ```bash
 ./start_dashboard.sh
 ```
+
+如果希望保存成可离线打开的单文件 HTML：
+
+```bash
+./export_dashboard.sh
+```
+
+默认生成项目根目录下的 `maimai-dashboard.html`，可直接用现代浏览器打开，不需要运行 Streamlit 或启动本地服务。也可以指定保存位置：
+
+```bash
+./export_dashboard.sh --output ~/Desktop/maimai-dashboard.html
+```
+
+导出的 HTML 内嵌了 Plotly 和本地成绩数据，可以切换快照与 Overview / B50 / Records 页面，使用难度、曲名、Achievement 和 New Record 筛选，排序成绩并查看单曲详情；B50 卡片可跳转到对应成绩，图表支持悬停、缩放和下载，Records 可下载 CSV，B50 可生成 PNG。再次导出会使用最新本地数据。
+
+**隐私提示：** HTML 中包含导出时所有本地快照的个人成绩信息，以及 B50 卡片所需的本地封面。请像成绩文件一样妥善保管，不要公开上传或分享。
 
 两个脚本都会直接使用项目的 `.venv`，无需先手动激活虚拟环境。首次使用前仍需根据上方说明提取歌曲数据库。
 
