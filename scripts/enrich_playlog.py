@@ -4,6 +4,11 @@ from pathlib import Path
 from datetime import datetime, timezone
 from collections import Counter
 
+if __package__:
+    from .rating_calculator import get_rating
+else:
+    from rating_calculator import get_rating
+
 
 # ============================================================
 # Paths
@@ -196,15 +201,21 @@ def main():
                 f"chart:{difficulty}:{difficulty_name}"
             ] += 1
 
+        achievement = calculate_achievement(info.get("score"))
+        internal_level = chart.get("internal_level") if chart else None
+        rating = (
+            get_rating(float(achievement), float(internal_level))
+            if achievement is not None and internal_level is not None
+            else None
+        )
+
         enriched_record = dict(record)
 
         enriched_record["difficulty_name"] = difficulty_name
         enriched_record["song"] = song
         enriched_record["chart"] = chart
-
-        enriched_record["achievement"] = calculate_achievement(
-            info.get("score")
-        )
+        enriched_record["achievement"] = achievement
+        enriched_record["rating"] = rating
 
         enriched.append(enriched_record)
 

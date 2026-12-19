@@ -10,8 +10,9 @@
 - **曲库提取**：从 Solips 前端 JavaScript Bundle 提取歌曲及谱面信息。
 - **成绩数据补全**：将 Playlog 与本地曲库匹配，补充歌曲信息、谱面等级、定数和 Note Designer。
 - **B50 计算**：按照 PRiSM 时代的 Rating 算法计算 B35、B15 和 B50。
-- **单局详细数据**：独立获取并缓存每局游戏的判定分布、Fast/Late、Max Combo 等信息。
+- **单局详细数据**：增量获取每局的判定分布、Fast/Late、Max Combo 等信息，并合并到按日期保存的 Playlog。
 - **交互式 Dashboard**：查看个人成绩、Rating 分布、等级分析和单曲详细记录。
+- **每日 PC 统计**：按 Playlog 的 track 顺序和时间统计结算局数，悬停查看歌曲数。
 - **B50 排名卡片**：展示 B35 和 B15 排名，支持点击卡片跳转到对应的 Record Details。
 - **PNG 图片导出**：将完整 B50 排名导出为图片。
 
@@ -30,9 +31,11 @@ maimai_solips_analyzer/
 │   ├── enrich_playlog.py       # 补全游玩记录信息
 │   ├── enrich_b50.py           # 计算 B50 Rating
 │   └── dashboard.py            # Streamlit Dashboard
+├── run_all.sh                # 获取数据、补全数据并启动 Dashboard
+├── start_dashboard.sh        # 仅启动 Dashboard
 ├── data/
 │   ├── maimai-songs.json       # 本地歌曲数据库
-│   ├── maimai-playlog-details.json
+│   ├── maimai-playlog-details.json # 增量详情缓存
 │   └── YYYYMMDD/
 │       ├── maimai-playlog.json
 │       ├── maimai-enriched-playlog.json
@@ -173,6 +176,7 @@ data/YYYYMMDD/maimai-playlog.json
 - 游戏显示等级
 - Internal Level
 - Achievement
+- 单曲 Rating（根据 Achievement 和 Internal Level 计算）
 - Combo Status
 - Sync Status
 - 游玩时间
@@ -196,6 +200,22 @@ data/YYYYMMDD/maimai-enriched-playlog.json
 ```text
 data/YYYYMMDD/maimai-b50.json
 ```
+
+## 快速启动
+
+确保已创建并安装依赖到 `.venv`，且已完成 Solips Cookie 配置。完整流程会依次获取 Playlog、补全游玩记录、计算 B50，然后启动 Dashboard：
+
+```bash
+./run_all.sh
+```
+
+如果数据已准备好，只启动 Dashboard：
+
+```bash
+./start_dashboard.sh
+```
+
+两个脚本都会直接使用项目的 `.venv`，无需先手动激活虚拟环境。首次使用前仍需根据上方说明提取歌曲数据库。
 
 ## Rating 计算方式
 
@@ -248,9 +268,9 @@ R = \lfloor C \times A \times K \rfloor
 
 ## 单局详细数据
 
-单局详细数据通过独立的 Solips API 获取，不直接嵌入主要 Playlog 数据。
-
-缓存文件：
+Playlog 列表接口不包含完整的 `playlogDetail`。抓取脚本会读取已保存的日期快照和详情缓存，
+只对尚无详情的记录调用 `maimai.playlogDetail`，并把结果合并到各日期的
+`maimai-playlog.json` 中，供 Dashboard 读取。详情缓存用于中断后续跑时跳过已获取的记录。
 
 ```text
 data/maimai-playlog-details.json
@@ -268,7 +288,11 @@ data/maimai-playlog-details.json
 - After Rating
 - Combo Status
 
-Dashboard 会独立读取详细数据缓存，因此即使没有详细数据，普通游玩记录仍然可以正常展示。
+如果个别详情请求失败，脚本会保留已获取的数据并报告失败；再次运行时会重试缺少的记录。
+没有详情的记录仍可显示普通成绩，但判定详情、track 和 Rating Before/After 暂时不可用。
+
+每日 PC 统计根据详情中的 `info.track` 识别一局中的曲目顺序，并结合相邻游玩时间分组；
+每局按 1 PC 计算，图表纵轴显示 PC 数，悬停可查看当天歌曲数。
 
 ## 启动 Dashboard
 
@@ -287,6 +311,7 @@ Dashboard 会独立读取详细数据缓存，因此即使没有详细数据，�
 - 玩家名称
 - 当前 B50 Rating
 - B35 / B15 Rating
+- 根据 Rating Before / After 变化绘制的 Rating 时间线
 - Achievement 分布
 - 等级分析
 - 成绩趋势
@@ -310,6 +335,7 @@ B50 排名页面，提供：
 
 - 游玩记录搜索与筛选
 - 按 Achievement、等级等指标排序
+- 点击记录任意单元格后高亮整行并查看详情；从 B50 跳转时会定位并高亮对应记录
 - 单局成绩详细信息
 - 判定分布
 - Fast / Late 统计
@@ -336,7 +362,7 @@ B50 排名页面，提供：
 - 本项目依赖 Solips API，若 API 返回结构发生变化，相关脚本可能需要调整。
 - 当 Solips 更新歌曲或谱面信息时，需要重新提取本地歌曲数据库。
 - B50 根据当前可获取的 Playlog 记录计算。如果数据源没有提供完整历史最佳成绩，计算结果可能无法覆盖所有历史个人最佳。
-- 单局详细数据依赖对应的 Detail API 记录。
+- 单局详细数据通过 Playlog Detail 接口增量补充，并写入日期 Playlog。
 - 请妥善保管 Solips 登录 Cookie，避免泄露个人账户信息。
 
 ## 技术栈

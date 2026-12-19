@@ -17,7 +17,6 @@ import streamlit as st
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
-DETAIL_CACHE_FILE = DATA_DIR / "maimai-playlog-details.json"
 SONGS_PATH = DATA_DIR / "maimai-songs.json"
 
 JACKET_URL = "https://solips.app/images/maimai/jackets/{}.webp"
@@ -395,6 +394,25 @@ def safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def extract_playlog_detail_payload(playlog_detail: Any) -> dict:
+    if isinstance(playlog_detail, list):
+        playlog_detail = playlog_detail[0] if playlog_detail else {}
+    if not isinstance(playlog_detail, dict):
+        return {}
+
+    if "result" not in playlog_detail:
+        return playlog_detail
+
+    result = playlog_detail.get("result")
+    if not isinstance(result, dict):
+        return {}
+    data = result.get("data")
+    if not isinstance(data, dict):
+        return {}
+    payload = data.get("json")
+    return payload if isinstance(payload, dict) else {}
+
+
 def format_number(value: Any) -> str:
     return f"{safe_int(value):,}"
 
@@ -551,14 +569,6 @@ def load_song_database(path_string: str) -> dict:
 song_database = load_song_database(str(SONGS_PATH))
 
 
-@st.cache_data
-def load_detail_cache(path: Path):
-    if not path.exists():
-        return {}
-    with path.open("r", encoding="utf-8") as f:
-        return json.load(f)
-
-
 # ============================================================
 # Playlog
 # ============================================================
@@ -568,6 +578,15 @@ def flatten_record(record: dict) -> dict:
     song = record.get("song") or {}
     chart = record.get("chart") or {}
     judge = record.get("judge") or {}
+    detail_payload = extract_playlog_detail_payload(
+        record.get("playlogDetail")
+    )
+    detail_info = detail_payload.get("info")
+    if not isinstance(detail_info, dict):
+        detail_info = {}
+    track = info.get("track")
+    if track is None:
+        track = detail_info.get("track")
 
     difficulty = get_difficulty(
         record.get("difficulty_name")
@@ -599,25 +618,206 @@ def flatten_record(record: dict) -> dict:
         "combo_status": info.get("comboStatus"),
         "sync_status": info.get("syncStatus"),
         "play_date": info.get("userPlayDate", ""),
+        "track": track,
         "max_notes": chart.get("max_notes"),
         "notes_designer": chart.get("notes_designer", ""),
         "judge": judge,
         "playlog_api_id": record.get("playlogApiId"),
+        "playlog_detail": record.get("playlogDetail"),
     }
 
 
 def load_playlog(path: Path) -> tuple[dict, pd.DataFrame]:
     data = read_json(path)
     records = data.get("items", [])
+
+    source_path = path.with_name("maimai-playlog.json")
+    source_paths = [source_path]
+    source_paths.extend(
+        candidate
+        for candidate in sorted(
+            path.parent.parent.glob("*/maimai-playlog.json"),
+            reverse=True,
+        )
+        if candidate != source_path
+    )
+    missing_ids = {
+        str(record["playlogApiId"])
+        for record in records
+        if not record.get("playlogDetail")
+        and record.get("playlogApiId") is not None
+    }
+    detail_by_id = {}
+
+    for candidate in source_paths:
+        if not missing_ids or not candidate.exists():
+            continue
+
+        source_records = read_json(candidate).get("items", [])
+        for source_record in source_records:
+            playlog_id = source_record.get("playlogApiId")
+            detail = source_record.get("playlogDetail")
+            if (
+                playlog_id is not None
+                and str(playlog_id) in missing_ids
+                and detail
+            ):
+                detail_by_id[str(playlog_id)] = detail
+                missing_ids.remove(str(playlog_id))
+
+    for record in records:
+        if not record.get("playlogDetail"):
+            playlog_id = record.get("playlogApiId")
+            if playlog_id is not None:
+                record["playlogDetail"] = detail_by_id.get(
+                    str(playlog_id)
+                )
+
     df = pd.DataFrame([flatten_record(record) for record in records])
 
     if not df.empty:
         df["play_date"] = pd.to_datetime(
             df["play_date"], errors="coerce", utc=True
         )
-        for col in ["internal_level", "achievement", "score", "dx_score"]:
+        for col in [
+            "internal_level",
+            "achievement",
+            "score",
+            "dx_score",
+            "track",
+        ]:
             df[col] = pd.to_numeric(df[col], errors="coerce")
     return data, df
+
+
+def build_rating_history(records: pd.DataFrame) -> pd.DataFrame:
+    ordered_records = (
+        records.dropna(subset=["play_date"])
+        .sort_values("play_date", kind="stable")
+        .reset_index(drop=True)
+    )
+    rating_points = []
+    for record in ordered_records.itertuples(index=False):
+        detail_payload = extract_playlog_detail_payload(
+            record.playlog_detail
+        )
+        detail = detail_payload.get("detail")
+        if not isinstance(detail, dict):
+            continue
+
+        before_rating = pd.to_numeric(
+            detail.get("beforeRating"), errors="coerce"
+        )
+        after_rating = pd.to_numeric(
+            detail.get("afterRating"), errors="coerce"
+        )
+        if (
+            pd.isna(before_rating)
+            or pd.isna(after_rating)
+            or before_rating == after_rating
+        ):
+            continue
+
+        rating_points.append(
+            {
+                "play_date": record.play_date,
+                "rating": after_rating,
+                "song": record.song,
+                "difficulty": record.difficulty,
+                "before_rating": before_rating,
+                "after_rating": after_rating,
+            }
+        )
+
+    history = pd.DataFrame(rating_points)
+    if history.empty:
+        return history
+
+    history["rating"] = pd.to_numeric(history["rating"], errors="coerce")
+    return (
+        history.dropna(subset=["play_date", "rating"])
+        .sort_values("play_date", kind="stable")
+        .reset_index(drop=True)
+    )
+
+
+def build_daily_pc_counts(records: pd.DataFrame) -> pd.DataFrame:
+    history = records.dropna(subset=["play_date"]).copy()
+    history["track"] = pd.to_numeric(history["track"], errors="coerce")
+    history = (
+        history.sort_values("play_date", kind="stable")
+        .reset_index(drop=True)
+    )
+    if history.empty:
+        return pd.DataFrame(columns=["date", "pc", "songs", "duration"])
+
+    session_ids = []
+    session_id = -1
+    previous_time: pd.Timestamp | None = None
+    previous_track: int | None = None
+
+    for record in history.itertuples(index=False):
+        play_time = pd.Timestamp(record.play_date)
+        track_value = pd.to_numeric(record.track, errors="coerce")
+        track = None if pd.isna(track_value) else int(track_value)
+        time_gap_seconds = (
+            (play_time - previous_time).total_seconds()
+            if previous_time is not None
+            else 0
+        )
+        starts_new_session = (
+            session_id < 0
+            or time_gap_seconds > 30 * 60
+            or (
+                track is not None
+                and (
+                    track == 1
+                    or (previous_track is not None and track <= previous_track)
+                )
+            )
+        )
+        if starts_new_session:
+            session_id += 1
+        session_ids.append(session_id)
+        previous_time = play_time
+        previous_track = track
+
+    history["pc_session"] = session_ids
+    history["date"] = history["play_date"].dt.tz_convert(None).dt.date
+    daily_times = history.groupby("date", as_index=False).agg(
+        first_play=("play_date", "min"),
+        last_play=("play_date", "max"),
+    )
+    duration_minutes = (
+        (daily_times["last_play"] - daily_times["first_play"])
+        .dt.total_seconds()
+        .floordiv(60)
+        .astype(int)
+    )
+    daily_times["duration"] = duration_minutes.map(
+        lambda minutes: f"{minutes // 60}h{minutes % 60:02d}m"
+    )
+
+    sessions = history.groupby("pc_session", as_index=False).agg(
+        date=("date", "first"),
+        songs=("song", "size"),
+    )
+    daily_pc = (
+        sessions.groupby("date", as_index=False)
+        .agg(
+            pc=("pc_session", "size"),
+            songs=("songs", "sum"),
+        )
+    )
+    return (
+        daily_pc.merge(
+            daily_times[["date", "duration"]],
+            on="date",
+            how="left",
+        )
+        .sort_values("date", kind="stable")
+        .reset_index(drop=True)
+    )
 
 
 def build_music_id_lookup(records: list[dict]) -> dict:
@@ -1087,7 +1287,6 @@ playlog_path = snapshot_dir / "maimai-enriched-playlog.json"
 b50_path = snapshot_dir / "maimai-b50.json"
 
 metadata, df_all = load_playlog(playlog_path)
-detail_cache = load_detail_cache(DETAIL_CACHE_FILE)
 profile = metadata.get("profile") or {}
 player_name = profile.get("userName", "Unknown Player")
 raw_playlog = metadata.get("items", [])
@@ -1181,6 +1380,10 @@ query_record_id = st.query_params.get("record_id")
 # the other navigation options appear unresponsive.
 if query_record_id:
     st.session_state["main_view"] = "📋 Records"
+    st.session_state["record_table_link_id"] = str(query_record_id)
+    st.session_state["record_table_generation"] = (
+        st.session_state.get("record_table_generation", 0) + 1
+    )
     st.query_params["view"] = "records"
     del st.query_params["record_id"]
 elif "main_view" not in st.session_state:
@@ -1210,6 +1413,14 @@ for nav_column, (nav_label, nav_value) in zip(nav_columns, nav_items):
         st.rerun()
 
 selected_view_label = st.session_state["main_view"]
+if (
+    selected_view_label != "📋 Records"
+    and st.session_state.get("record_table_link_id") is not None
+):
+    del st.session_state["record_table_link_id"]
+    st.session_state["record_table_generation"] = (
+        st.session_state.get("record_table_generation", 0) + 1
+    )
 
 
 # ============================================================
@@ -1221,14 +1432,49 @@ if selected_view_label == "📊 Overview":
         st.info("No records match the current filters.")
     else:
         st.subheader("Overview")
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Total Plays", format_number(len(df)))
-        c2.metric("Unique Songs", format_number(df["song"].nunique()))
-        c3.metric("Average Achievement", f"{df['achievement'].mean():.4f}%")
-        c4.metric("Best Achievement", f"{df['achievement'].max():.4f}%")
+        daily_pc = build_daily_pc_counts(df_all)
+        total_pc = int(daily_pc["pc"].sum()) if not daily_pc.empty else 0
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Total PC", format_number(total_pc))
+        c2.metric("Total Plays", format_number(len(df)))
+        c3.metric("Unique Songs", format_number(df["song"].nunique()))
+        c4.metric("Average Achievement", f"{df['achievement'].mean():.4f}%")
+        c5.metric("Best Achievement", f"{df['achievement'].max():.4f}%")
 
         st.divider()
         st.subheader("Achievement Distribution")
+        rating_history = build_rating_history(df_all)
+        if rating_history.empty:
+            st.info("No detailed rating history is available for this snapshot.")
+        else:
+            fig = px.line(
+                rating_history,
+                x="play_date",
+                y="rating",
+                line_shape="linear",
+                custom_data=[
+                    "song",
+                    "difficulty",
+                    "before_rating",
+                    "after_rating",
+                ],
+                title="Rating Progression (Rating Changes)",
+                labels={
+                    "play_date": "Play Time",
+                    "rating": "Rating",
+                },
+            )
+            fig.update_traces(
+                hovertemplate=(
+                    "<b>%{customdata[0]}</b> · %{customdata[1]}<br>"
+                    "%{x|%Y-%m-%d %H:%M:%S}<br>"
+                    "Before: %{customdata[2]:,.0f}<br>"
+                    "After: %{customdata[3]:,.0f}<extra></extra>"
+                )
+            )
+            fig.update_yaxes(tickformat=",d")
+            st.plotly_chart(fig, use_container_width=True)
+
         c1, c2 = st.columns(2)
 
         with c1:
@@ -1395,20 +1641,27 @@ if selected_view_label == "📊 Overview":
 
         st.divider()
         st.subheader("Play History")
-        history = df.dropna(subset=["play_date"]).copy()
-        if not history.empty:
-            history["date"] = (
-                history["play_date"].dt.tz_convert(None).dt.date
-            )
-            daily = (
-                history.groupby("date").size().reset_index(name="plays")
-            )
+        if not daily_pc.empty:
             fig = px.bar(
-                daily, x="date", y="plays",
-                title="Daily Play Count",
-                labels={"date": "Date", "plays": "Plays"},
+                daily_pc,
+                x="date",
+                y="pc",
+                custom_data=["songs", "duration"],
+                title="Daily PC Count",
+                labels={"date": "Date", "pc": "PC"},
             )
+            fig.update_traces(
+                hovertemplate=(
+                    "Date: %{x|%Y-%m-%d}<br>"
+                    "PC: %{y}<br>"
+                    "Songs: %{customdata[0]}<br>"
+                    "Duration: %{customdata[1]}<extra></extra>"
+                )
+            )
+            fig.update_yaxes(dtick=1, tickformat=",d")
             st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.info("No play session data available.")
 
         st.divider()
         st.subheader("Top Achievements")
@@ -1545,9 +1798,9 @@ elif selected_view_label == "🏆 B50":
 elif selected_view_label == "📋 Records":
     st.subheader("Playlog Records")
 
-    # A deep link from a B50 card bypasses sidebar filters, otherwise the
-    # selected record could be filtered out before its detail view is built.
-    records_df = df_all if query_record_id else df
+    # Keep the B50-linked record available even if it is filtered out.
+    linked_record_id = st.session_state.get("record_table_link_id")
+    records_df = df_all if linked_record_id else df
     st.caption(
         f"Showing {len(records_df):,} of {len(df_all):,} records."
     )
@@ -1571,6 +1824,33 @@ elif selected_view_label == "📋 Records":
             sort_column, ascending=ascending, na_position="last"
         ).reset_index(drop=True)
 
+        default_index = 0
+        linked_record_found = False
+        if linked_record_id and "playlog_api_id" in sorted_df.columns:
+            matches = sorted_df.index[
+                sorted_df["playlog_api_id"].astype(str)
+                == str(linked_record_id)
+            ].tolist()
+            if matches:
+                default_index = matches[0]
+                linked_record_found = True
+            else:
+                st.warning(
+                    "Could not find the Playlog record linked from this B50 "
+                    f"card: {linked_record_id}"
+                )
+
+        table_df = sorted_df
+        if linked_record_found and default_index:
+            table_df = pd.concat(
+                [
+                    sorted_df.iloc[[default_index]],
+                    sorted_df.drop(index=default_index),
+                ],
+                ignore_index=True,
+            )
+            default_index = 0
+
         # Keep BOTH the game display level and exact internal constant.
         display_columns = [
             "song",
@@ -1585,25 +1865,55 @@ elif selected_view_label == "📋 Records":
             "is_new_record",
             "play_date",
         ]
-        st.dataframe(
-            sorted_df[display_columns],
+        table_data = table_df[display_columns].copy()
+        table_key = (
+            f"playlog_cell_records_{selected_snapshot}_"
+            f"{st.session_state.get('record_table_generation', 0)}"
+        )
+        stored_selection = st.session_state.get(table_key, {}).get(
+            "selection", {}
+        )
+        stored_cells = stored_selection.get("cells", [])
+        highlighted_index = stored_cells[0][0] if stored_cells else default_index
+        table_display = table_data.style.apply(
+            lambda row: [
+                "background-color: rgba(255, 75, 75, 0.18)"
+                if row.name == highlighted_index
+                else ""
+                for _ in row
+            ],
+            axis=1,
+        )
+
+        column_config = {
+            "song": st.column_config.TextColumn("Song", width="large"),
+            "difficulty": st.column_config.TextColumn("Difficulty"),
+            "achievement": st.column_config.NumberColumn(
+                "Achievement", format="%.4f%%"
+            ),
+            "level": st.column_config.TextColumn("Level"),
+            "internal_level": st.column_config.NumberColumn(
+                "Internal Level", format="%.1f"
+            ),
+            "rating": st.column_config.NumberColumn("Rating"),
+            "play_date": st.column_config.DatetimeColumn(
+                "Play Date", format="YYYY-MM-DD HH:mm"
+            ),
+        }
+
+        table_state = st.dataframe(
+            table_display,
             use_container_width=True,
             hide_index=True,
-            column_config={
-                "song": st.column_config.TextColumn("Song", width="large"),
-                "difficulty": st.column_config.TextColumn("Difficulty"),
-                "achievement": st.column_config.NumberColumn(
-                    "Achievement", format="%.4f%%"
-                ),
-                "level": st.column_config.TextColumn("Level"),
-                "internal_level": st.column_config.NumberColumn(
-                    "Internal Level", format="%.1f"
-                ),
-                "rating": st.column_config.NumberColumn("Rating"),
-                "play_date": st.column_config.DatetimeColumn(
-                    "Play Date", format="YYYY-MM-DD HH:mm"
-                ),
+            key=table_key,
+            on_select="rerun",
+            selection_mode="single-cell",
+            selection_default={
+                "selection": {
+                    "cells": [[default_index, display_columns[0]]]
+                }
             },
+            column_config=column_config,
         )
 
         csv = sorted_df[display_columns].to_csv(
@@ -1616,61 +1926,18 @@ elif selected_view_label == "📋 Records":
             mime="text/csv",
         )
 
-        st.divider()
         st.subheader("Record Details")
+        selected_cells = table_state.selection.cells
+        selected_index = selected_cells[0][0] if selected_cells else default_index
+        selected_record = table_df.iloc[selected_index]
 
-        default_index = 0
-        if query_record_id and "playlog_api_id" in sorted_df.columns:
-            matches = sorted_df.index[
-                sorted_df["playlog_api_id"].astype(str)
-                == str(query_record_id)
-            ].tolist()
-            if matches:
-                default_index = matches[0]
-            else:
-                st.warning(
-                    "Could not find the Playlog record linked from this B50 "
-                    f"card: {query_record_id}"
-                )
-
-        selected_index = st.selectbox(
-            "Select a record",
-            range(len(sorted_df)),
-            index=default_index,
-            format_func=lambda i: (
-                f"{sorted_df.iloc[i]['song']} — "
-                f"{sorted_df.iloc[i]['difficulty']} — "
-                f"{sorted_df.iloc[i]['achievement']:.4f}%"
-            ),
-            key=f"record_select_{query_record_id or 'default'}",
+        detail_payload = extract_playlog_detail_payload(
+            selected_record.get("playlog_detail")
         )
-        selected_record = sorted_df.iloc[selected_index]
-        playlog_id = selected_record.get("playlog_api_id")
-
-        playlog_detail = detail_cache.get(playlog_id) or {}
-
-        # Support normalized detail, raw tRPC dict, and list-wrapped tRPC.
-        if isinstance(playlog_detail, list):
-            playlog_detail = playlog_detail[0] if playlog_detail else {}
-        if not isinstance(playlog_detail, dict):
-            playlog_detail = {}
-
-        if "result" in playlog_detail:
-            detail_payload = (
-                playlog_detail.get("result", {})
-                .get("data", {})
-                .get("json", {})
-            )
-        else:
-            detail_payload = playlog_detail
-
-        if not isinstance(detail_payload, dict):
-            detail_payload = {}
 
         detail = detail_payload.get("detail") or {}
         detail_info = detail_payload.get("info") or {}
 
-        st.divider()
         c1, c2, c3, c4 = st.columns(4)
         c1.metric(
             "Achievement",

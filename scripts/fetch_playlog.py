@@ -12,11 +12,10 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_DIR / "data"
 
 API_URL = "https://solips.app/api/trpc/maimai.playlog"
-PROFILE_API_URL = "https://solips.app/api/trpc/maimai.profile"
 DETAIL_API_URL = "https://solips.app/api/trpc/maimai.playlogDetail"
+PROFILE_API_URL = "https://solips.app/api/trpc/maimai.profile"
 
 DETAIL_CACHE_FILE = DATA_DIR / "maimai-playlog-details.json"
-
 DETAIL_DELAY = 0.2
 PAGE_DELAY = 0.2
 TIMEOUT = 30
@@ -82,6 +81,7 @@ def unwrap_response(response):
 
     return data
 
+
 def fetch_page(session, page):
     params = {
         "batch": "1",
@@ -96,117 +96,155 @@ def fetch_page(session, page):
 
     return unwrap_response(response.json())
 
-def load_detail_cache():
-    if not DETAIL_CACHE_FILE.exists():
-        return {}
 
-    with DETAIL_CACHE_FILE.open("r", encoding="utf-8") as f:
-        return json.load(f)
-
-def save_detail_cache(cache):
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-    temp_file = DETAIL_CACHE_FILE.with_suffix(".json.tmp")
-
+def write_json_atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_file = path.with_suffix(path.suffix + ".tmp")
     temp_file.write_text(
-        json.dumps(cache, ensure_ascii=False, indent=2),
+        json.dumps(data, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    temp_file.replace(path)
 
-    temp_file.replace(DETAIL_CACHE_FILE)
+
+def load_detail_cache():
+    detail_cache = {}
+    if DETAIL_CACHE_FILE.exists():
+        with DETAIL_CACHE_FILE.open("r", encoding="utf-8") as f:
+            cached_details = json.load(f)
+        if not isinstance(cached_details, dict):
+            raise ValueError(
+                f"Invalid detail cache format: {DETAIL_CACHE_FILE}"
+            )
+        detail_cache.update(
+            {
+                str(playlog_id): detail
+                for playlog_id, detail in cached_details.items()
+                if detail
+            }
+        )
+
+    for path in sorted(
+        DATA_DIR.glob("*/maimai-playlog.json"),
+        reverse=True,
+    ):
+        with path.open("r", encoding="utf-8") as f:
+            snapshot_items = json.load(f).get("items", [])
+
+        for item in snapshot_items:
+            playlog_id = item.get("playlogApiId")
+            detail = item.get("playlogDetail")
+            if playlog_id is not None and detail:
+                detail_cache.setdefault(str(playlog_id), detail)
+
+    return detail_cache
+
+
+def save_detail_cache(detail_cache):
+    write_json_atomic(DETAIL_CACHE_FILE, detail_cache)
+
 
 def fetch_playlog_detail(session, playlog_id):
     params = {
         "batch": "1",
         "input": json.dumps(
-            {
-                "0": {
-                    "json": {
-                        "playlogId": playlog_id,
-                    }
-                }
-            },
+            {"0": {"json": {"playlogId": playlog_id}}},
             separators=(",", ":"),
         ),
     }
 
-    response = session.get(
-        DETAIL_API_URL,
-        params=params,
-        timeout=TIMEOUT,
-    )
+    response = session.get(DETAIL_API_URL, params=params, timeout=TIMEOUT)
     response.raise_for_status()
-
     return unwrap_response(response.json())
 
-def enrich_playlog_details(session, items):
-    cache = load_detail_cache()
 
-    print(f"\nLoaded detail cache: {len(cache)} records")
-
-    success = 0
-    skipped = 0
-    failed = 0
-
-    total = len(items)
+def enrich_playlog_details(session, items, detail_cache):
+    fetched = 0
+    reused = 0
+    failed_ids = []
 
     for index, item in enumerate(items, start=1):
         playlog_id = item.get("playlogApiId")
-
-        if not playlog_id:
-            failed += 1
+        if playlog_id is None:
+            if not item.get("playlogDetail"):
+                failed_ids.append(f"record at index {index}")
+                print(
+                    f"Detail skipped [{index}/{len(items)}]: "
+                    "missing playlogApiId"
+                )
             continue
 
-        # Already cached: no API request needed.
-        if playlog_id in cache:
-            item["playlogDetail"] = cache[playlog_id]
-            skipped += 1
+        cache_key = str(playlog_id)
+        existing_detail = item.get("playlogDetail")
+        if existing_detail:
+            detail_cache[cache_key] = existing_detail
+            continue
+
+        cached_detail = detail_cache.get(cache_key)
+        if cached_detail:
+            item["playlogDetail"] = cached_detail
+            reused += 1
             continue
 
         try:
-            detail = fetch_playlog_detail(
-                session,
-                playlog_id,
-            )
-
-            cache[playlog_id] = detail
-            item["playlogDetail"] = detail
-
-            success += 1
-
-            # Save periodically so interrupted runs can resume.
-            if success % 10 == 0:
-                save_detail_cache(cache)
-
-            time.sleep(DETAIL_DELAY)
-
-        except Exception as exc:
+            detail = fetch_playlog_detail(session, playlog_id)
+            if not detail:
+                raise ValueError("Empty playlog detail response")
+        except (requests.RequestException, RuntimeError, ValueError) as exc:
             item["playlogDetail"] = None
-            failed += 1
-
+            failed_ids.append(cache_key)
             print(
-                f"Detail failed [{index}/{total}] "
-                f"{playlog_id}: {exc}"
+                f"Detail failed [{index}/{len(items)}] "
+                f"{cache_key}: {exc}"
             )
+            continue
 
-        if index % 50 == 0 or index == total:
-            print(
-                f"Progress: {index}/{total} | "
-                f"New: {success} | "
-                f"Cached: {skipped} | "
-                f"Failed: {failed}"
-            )
+        detail_cache[cache_key] = detail
+        item["playlogDetail"] = detail
+        fetched += 1
+        if fetched % 10 == 0:
+            save_detail_cache(detail_cache)
+        time.sleep(DETAIL_DELAY)
 
-    # Save remaining successful records.
-    save_detail_cache(cache)
-
+    save_detail_cache(detail_cache)
     print("\n========== Detail Fetch Complete ==========")
-    print(f"New details:    {success}")
-    print(f"Cached details: {skipped}")
-    print(f"Failed:         {failed}")
-    print(f"Cache total:    {len(cache)}")
+    print(f"New details:    {fetched}")
+    print(f"Reused details: {reused}")
+    print(f"Failed details: {len(failed_ids)}")
+    print(f"Cache total:    {len(detail_cache)}")
+    return failed_ids
 
-    return items
+
+def sync_details_into_snapshots(detail_cache):
+    updated_files = 0
+    updated_records = 0
+
+    for path in sorted(DATA_DIR.glob("*/maimai-playlog.json")):
+        with path.open("r", encoding="utf-8") as f:
+            snapshot = json.load(f)
+
+        changed = False
+        for item in snapshot.get("items", []):
+            playlog_id = item.get("playlogApiId")
+            if playlog_id is None:
+                continue
+
+            detail = detail_cache.get(str(playlog_id))
+            if detail and item.get("playlogDetail") != detail:
+                item["playlogDetail"] = detail
+                changed = True
+                updated_records += 1
+
+        if changed:
+            write_json_atomic(path, snapshot)
+            updated_files += 1
+
+    print(
+        "Synced cached details into Playlog snapshots: "
+        f"{updated_records} records across {updated_files} files"
+    )
+    return updated_files, updated_records
+
 
 def fetch_profile(session):
     params = {
@@ -294,9 +332,11 @@ def main():
 
         time.sleep(PAGE_DELAY)
 
-    all_items = enrich_playlog_details(
+    detail_cache = load_detail_cache()
+    failed_detail_ids = enrich_playlog_details(
         session,
         all_items,
+        detail_cache,
     )
 
     result = {
@@ -308,17 +348,18 @@ def main():
         "items": all_items,
     }
 
-    temp_file = output_file.with_suffix(".json.tmp")
-    temp_file.write_text(
-        json.dumps(result, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    temp_file.replace(output_file)
+    write_json_atomic(output_file, result)
+    sync_details_into_snapshots(detail_cache)
 
     print("\n========== Complete ==========")
     print(f"Pages: {total_pages}")
     print(f"Records: {len(all_items)}")
     print(f"Saved: {output_file}")
+    if failed_detail_ids:
+        raise RuntimeError(
+            f"Failed to fetch details for {len(failed_detail_ids)} records. "
+            "Successful details are saved; rerun to retry missing records."
+        )
 
 
 if __name__ == "__main__":
