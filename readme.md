@@ -27,6 +27,7 @@ maimai_solips_analyzer/
 │   └──                         # Solips 前端 JavaScript Bundle
 ├── scripts/
 │   ├── extract_songs.py        # 提取歌曲及谱面数据库
+│   ├── download_thumbnails.py  # 下载歌曲封面到本地
 │   ├── fetch_playlog.py        # 获取个人游玩记录
 │   ├── enrich_playlog.py       # 补全游玩记录信息
 │   ├── enrich_b50.py           # 计算 B50 Rating
@@ -40,6 +41,8 @@ maimai_solips_analyzer/
 │       ├── maimai-playlog.json
 │       ├── maimai-enriched-playlog.json
 │       └── maimai-b50.json
+├── img/
+│   └── thumbnails/             # 本地歌曲封面（{song_id}.webp）
 ├── .solips_cookie              # Solips 登录 Cookie
 ├── .gitignore
 ├── requirements.txt
@@ -138,6 +141,14 @@ data/maimai-songs.json
 - Internal Level（谱面定数）
 - 最大 Note 数量
 - Note Designer
+
+下载曲库中所有歌曲封面到本地（已下载的有效图片会跳过）：
+
+```bash
+.venv/bin/python scripts/download_thumbnails.py
+```
+
+封面保存在 `img/thumbnails/{song_id}.webp`。B50 卡片和 PNG 导出会优先使用本地封面，缺失时才回退到 Solips 图片地址。
 
 ### 2. 获取个人游玩记录
 

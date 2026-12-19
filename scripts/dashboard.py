@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import html
 import json
 from pathlib import Path
@@ -18,6 +19,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
 SONGS_PATH = DATA_DIR / "maimai-songs.json"
+THUMBNAILS_DIR = ROOT / "img" / "thumbnails"
 
 JACKET_URL = "https://solips.app/images/maimai/jackets/{}.webp"
 
@@ -956,6 +958,14 @@ def make_grade_html(grade: str) -> str:
     )
 
 
+def get_jacket_src(music_id: int) -> str:
+    jacket_path = THUMBNAILS_DIR / f"{music_id}.webp"
+    if jacket_path.is_file():
+        image_data = base64.b64encode(jacket_path.read_bytes()).decode("ascii")
+        return f"data:image/webp;base64,{image_data}"
+    return JACKET_URL.format(music_id)
+
+
 def render_rating_cards(df: pd.DataFrame, columns: int = 3):
     if df.empty:
         st.info("No charts available.")
@@ -988,7 +998,7 @@ def render_rating_cards(df: pd.DataFrame, columns: int = 3):
 
                 if music_id:
                     image_html = (
-                        f'<img src="{JACKET_URL.format(music_id)}" '
+                        f'<img src="{get_jacket_src(music_id)}" '
                         f'alt="{song_name}" loading="lazy">'
                     )
                 else:
@@ -1077,7 +1087,7 @@ def export_b50_png(
 
         if music_id:
             image_html = (
-                f'<img src="{JACKET_URL.format(music_id)}" alt="{song_name}">'
+                f'<img src="{get_jacket_src(music_id)}" alt="{song_name}">'
             )
         else:
             image_html = '<div class="rating-card-no-image">No Jacket</div>'
