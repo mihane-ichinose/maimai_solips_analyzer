@@ -1,10 +1,9 @@
 import json
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-
-import requests
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -13,17 +12,6 @@ THUMBNAILS_DIR = PROJECT_DIR / "img" / "thumbnails"
 JACKET_URL = "https://solips.app/images/maimai/jackets/{}.webp"
 MAX_WORKERS = 4
 MAX_ATTEMPTS = 3
-
-thread_local = threading.local()
-
-
-def get_session() -> requests.Session:
-    if not hasattr(thread_local, "session"):
-        session = requests.Session()
-        session.headers.update({"User-Agent": "maimai-solips-analyzer"})
-        thread_local.session = session
-    return thread_local.session
-
 
 def load_song_ids() -> list[int]:
     with SONGS_FILE.open("r", encoding="utf-8") as file:
@@ -69,12 +57,12 @@ def download_thumbnail(song_id: int) -> tuple[str, int, str]:
     error_message = ""
     for attempt in range(MAX_ATTEMPTS):
         try:
-            response = get_session().get(
+            request = Request(
                 JACKET_URL.format(song_id),
-                timeout=(10, 30),
+                headers={"User-Agent": "maimai-solips-analyzer"},
             )
-            response.raise_for_status()
-            content = response.content
+            with urlopen(request, timeout=30) as response:
+                content = response.read()
             if content[:4] != b"RIFF" or content[8:12] != b"WEBP":
                 raise ValueError("Response is not a WebP image")
 
@@ -82,7 +70,7 @@ def download_thumbnail(song_id: int) -> tuple[str, int, str]:
             temporary.write_bytes(content)
             temporary.replace(destination)
             return "downloaded", song_id, ""
-        except (requests.RequestException, ValueError) as error:
+        except (URLError, TimeoutError, ValueError) as error:
             error_message = str(error)
             if attempt + 1 < MAX_ATTEMPTS:
                 time.sleep(0.5 * (2**attempt))
