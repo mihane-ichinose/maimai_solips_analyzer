@@ -1,5 +1,6 @@
 
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -33,18 +34,19 @@ def create_session():
     adapter = HTTPAdapter(max_retries=retry)
     session.mount("https://", adapter)
 
-    cookie_file = PROJECT_DIR / ".solips_cookie"
-
-    if not cookie_file.exists():
-        raise FileNotFoundError(
-            "Missing .solips_cookie in project root. "
-            "Please add your Solips login Cookie."
-        )
-
-    cookie = cookie_file.read_text(encoding="utf-8").strip()
+    cookie = os.environ.get("SOLIPS_COOKIE")
+    if cookie is None:
+        cookie_file = PROJECT_DIR / ".solips_cookie"
+        if not cookie_file.exists():
+            raise FileNotFoundError(
+                "Missing SOLIPS_COOKIE environment variable or "
+                ".solips_cookie in project root."
+            )
+        cookie = cookie_file.read_text(encoding="utf-8")
+    cookie = cookie.strip()
 
     if not cookie:
-        raise ValueError(".solips_cookie is empty.")
+        raise ValueError("Solips cookie is empty.")
 
     session.headers.update({
         "User-Agent": "Mozilla/5.0",

@@ -1,0 +1,60 @@
+name: Update private maimai data
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update-data:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out app code
+        uses: actions/checkout@v4
+        with:
+          path: app
+
+      - name: Check out private data
+        uses: actions/checkout@v4
+        with:
+          repository: mihane-ichinose/maimai-solips-data
+          token: ${{ secrets.DATA_REPO_WRITE_TOKEN }}
+          path: data-store
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Restore private data and song database
+        run: |
+          mkdir -p app/data
+          if [ -d data-store/data ]; then
+            cp -R data-store/data/. app/data/
+          fi
+          test -f app/data/maimai-songs.json
+
+      - name: Fetch and enrich playlog
+        working-directory: app
+        env:
+          SOLIPS_COOKIE: ${{ secrets.SOLIPS_COOKIE }}
+        run: |
+          python -m pip install requests
+          python scripts/fetch_playlog.py
+          python scripts/enrich_playlog.py
+          python scripts/enrich_b50.py
+
+      - name: Publish JSON to private data repository
+        run: |
+          mkdir -p data-store/data
+          cp -R app/data/. data-store/data/
+          git -C data-store config user.name "github-actions[bot]"
+          git -C data-store config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C data-store add data
+          if ! git -C data-store diff --cached --quiet; then
+            git -C data-store commit -m "Update maimai score data"
+            git -C data-store push
+          fi

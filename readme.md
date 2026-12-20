@@ -332,6 +332,27 @@ data/maimai-playlog-details.json
 
 启动后，在浏览器中打开 Streamlit 提供的本地地址。
 
+## Streamlit Community Cloud 部署（私有成绩数据）
+
+应用代码仓库可以保持公开，个人 JSON 放在独立的私有仓库中。抓取脚本仍从本仓库运行，不需要复制到数据仓库。
+
+1. 在 GitHub 创建私有仓库 `mihane-ichinose/maimai-solips-data`，初始化默认分支（例如 `main`），再把本地 `data/` 目录复制到该仓库并提交。仓库中应保留 `data/maimai-songs.json` 和日期快照目录。
+2. 在应用代码仓库的 **Settings → Secrets and variables → Actions** 添加：
+   - `SOLIPS_COOKIE`：Solips 登录 Cookie。
+   - `DATA_REPO_WRITE_TOKEN`：仅授权访问数据私有仓库、具有 Contents 读写权限的 fine-grained token。
+3. Actions 工作流每天 **22:00 EST（03:00 UTC）** 运行一次，也可以在 Actions 页面手动运行。它会从数据仓库恢复历史数据，调用本仓库的抓取、补全脚本，再把 JSON 更新推送回私有仓库。该时间固定按 EST（UTC-5）计算；夏令时期间会是美东当地时间 23:00。
+4. 在 Streamlit Community Cloud 的 App **Settings → Secrets** 添加只读访问配置：
+
+   ```toml
+   DATA_REPO = "mihane-ichinose/maimai-solips-data"
+   DATA_BRANCH = "main"
+   DATA_REPO_TOKEN = "只读访问该数据仓库的 fine-grained token"
+   ```
+
+   这个 token 只需要对数据仓库有 Contents 读取权限。建议与 Actions 使用的写入 token 分开创建。
+
+请勿将 Cookie 或 Token 提交到 Git。Secret 只隐藏数据仓库的访问凭证；如果 Streamlit App 本身公开，页面上展示的成绩仍对访客可见。
+
 ### Overview
 
 个人成绩概览页面，提供：

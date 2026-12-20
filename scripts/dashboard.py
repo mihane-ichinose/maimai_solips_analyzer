@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import html
 import json
+import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import pandas as pd
 import plotly.express as px
+import requests
 import streamlit as st
 
 
@@ -17,11 +20,95 @@ import streamlit as st
 # ============================================================
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA_DIR = ROOT / "data"
-SONGS_PATH = DATA_DIR / "maimai-songs.json"
 THUMBNAILS_DIR = ROOT / "img" / "thumbnails"
 
 JACKET_URL = "https://solips.app/images/maimai/jackets/{}.webp"
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def sync_private_data(repo: str, branch: str, token: str) -> str:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    tree_url = (
+        f"https://api.github.com/repos/{repo}/git/trees/"
+        f"{quote(branch, safe='')}?recursive=1"
+    )
+    tree_response = requests.get(tree_url, headers=headers, timeout=30)
+    tree_response.raise_for_status()
+    tree_data = tree_response.json()
+    if tree_data.get("truncated"):
+        raise RuntimeError("Private data repository tree is too large to load.")
+
+    data_files = [
+        entry for entry in tree_data.get("tree", [])
+        if entry.get("type") == "blob"
+        and entry.get("path", "").startswith("data/")
+        and entry.get("path", "").endswith(".json")
+    ]
+    if not data_files:
+        raise FileNotFoundError(
+            "No JSON files found under data/ in the private data repository."
+        )
+
+    cache_id = hashlib.sha256(f"{repo}@{branch}".encode()).hexdigest()[:16]
+    data_dir = Path(tempfile.gettempdir()) / "maimai-solips-data" / cache_id
+    data_dir.mkdir(parents=True, exist_ok=True)
+    downloaded_paths = set()
+
+    for entry in data_files:
+        relative_path = Path(entry["path"])
+        if ".." in relative_path.parts:
+            raise ValueError("Invalid path in private data repository.")
+        destination = data_dir.joinpath(*relative_path.parts[1:])
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        blob_response = requests.get(
+            f"https://api.github.com/repos/{repo}/git/blobs/{entry['sha']}",
+            headers={
+                **headers,
+                "Accept": "application/vnd.github.raw+json",
+            },
+            timeout=60,
+        )
+        blob_response.raise_for_status()
+        destination.write_bytes(blob_response.content)
+        downloaded_paths.add(destination.relative_to(data_dir).as_posix())
+
+    for existing_path in data_dir.rglob("*.json"):
+        if existing_path.relative_to(data_dir).as_posix() not in downloaded_paths:
+            existing_path.unlink()
+
+    return str(data_dir)
+
+
+def get_data_dir() -> Path:
+    secret_names = ("DATA_REPO", "DATA_BRANCH", "DATA_REPO_TOKEN")
+    configured = [name in st.secrets for name in secret_names]
+    if not any(configured):
+        return ROOT / "data"
+    if not all(configured):
+        raise RuntimeError(
+            "Configure DATA_REPO, DATA_BRANCH, and DATA_REPO_TOKEN "
+            "together in Streamlit Secrets."
+        )
+
+    repo = str(st.secrets["DATA_REPO"])
+    if len(repo.split("/")) != 2 or not all(repo.split("/")):
+        raise ValueError("DATA_REPO must use the owner/repository format.")
+
+    with st.spinner("Loading private score data..."):
+        data_dir = Path(sync_private_data(
+            repo,
+            str(st.secrets["DATA_BRANCH"]),
+            str(st.secrets["DATA_REPO_TOKEN"]),
+        ))
+    return data_dir
+
+
+DATA_DIR = get_data_dir()
+SONGS_PATH = DATA_DIR / "maimai-songs.json"
 
 DIFFICULTY_MAP = {
     1: "BASIC", 2: "ADVANCED", 3: "EXPERT",
@@ -1282,7 +1369,8 @@ def render_rating_summary(
 snapshots = get_snapshots()
 if not snapshots:
     st.error(
-        "No enriched Playlog found. Run scripts/enrich_playlog.py first."
+        "No enriched Playlog found. Check the private data repository "
+        "configuration or run scripts/enrich_playlog.py."
     )
     st.stop()
 
