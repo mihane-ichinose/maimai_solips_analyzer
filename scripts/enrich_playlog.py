@@ -1,8 +1,12 @@
 
 import json
 from pathlib import Path
-from datetime import datetime, timezone
 from collections import Counter
+
+if __package__:
+    from .time_utils import now_eastern
+else:
+    from time_utils import now_eastern
 
 if __package__:
     from .rating_calculator import get_rating
@@ -224,7 +228,7 @@ def main():
     # --------------------------------------------------------
 
     output_data = {
-        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "generatedAt": now_eastern().isoformat(),
         "sourceDate": date,
         "profile": playlog_data.get("profile", {}),
         "totalRecords": len(records),

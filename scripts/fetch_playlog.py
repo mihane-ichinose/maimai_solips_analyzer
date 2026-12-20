@@ -3,12 +3,16 @@ import argparse
 import json
 import os
 import time
-from datetime import datetime
 from pathlib import Path
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+
+if __package__:
+    from .time_utils import now_eastern
+else:
+    from time_utils import now_eastern
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_DIR / "data"
@@ -376,8 +380,9 @@ def main(force=False):
         detail_cache,
     )
 
+    fetched_at = now_eastern()
     result = {
-        "fetchedAt": datetime.now().astimezone().isoformat(),
+        "fetchedAt": fetched_at.isoformat(),
         "profile": profile,
         "status": "ready",
         "totalPages": total_pages,
@@ -385,7 +390,7 @@ def main(force=False):
         "items": all_items,
     }
 
-    today = datetime.now().astimezone().strftime("%Y%m%d")
+    today = fetched_at.strftime("%Y%m%d")
     output_file = DATA_DIR / today / "maimai-playlog.json"
     write_json_atomic(output_file, result)
     sync_details_into_snapshots(detail_cache)

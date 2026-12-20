@@ -1,7 +1,11 @@
 import json
 from pathlib import Path
 from collections import Counter
-from datetime import datetime, timezone
+
+if __package__:
+    from .time_utils import now_eastern
+else:
+    from time_utils import now_eastern
 
 from rating_calculator import get_rating
 
@@ -301,7 +305,7 @@ combo_counts = Counter(
 )
 
 result = {
-    "generated_at": datetime.now(timezone.utc).isoformat(),
+    "generated_at": now_eastern().isoformat(),
     "snapshot": snapshot.name,
     "algorithm": "PRiSM-era B50",
     "current_version": CURRENT_VERSION,

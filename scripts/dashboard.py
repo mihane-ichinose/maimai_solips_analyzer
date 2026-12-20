@@ -20,6 +20,11 @@ import requests
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
+if __package__:
+    from .time_utils import EASTERN_TIMEZONE, format_eastern_timestamp
+else:
+    from time_utils import EASTERN_TIMEZONE, format_eastern_timestamp
+
 
 # ============================================================
 # Configuration
@@ -802,7 +807,7 @@ def load_playlog(path: Path) -> tuple[dict, pd.DataFrame]:
     if not df.empty:
         df["play_date"] = pd.to_datetime(
             df["play_date"], errors="coerce", utc=True
-        )
+        ).dt.tz_convert(EASTERN_TIMEZONE)
         for col in [
             "internal_level",
             "achievement",
@@ -907,7 +912,12 @@ def build_daily_pc_counts(records: pd.DataFrame) -> pd.DataFrame:
         previous_track = track
 
     history["pc_session"] = session_ids
-    history["date"] = history["play_date"].dt.tz_convert(None).dt.date
+    history["date"] = (
+        history["play_date"]
+        .dt.tz_convert(EASTERN_TIMEZONE)
+        .dt.tz_localize(None)
+        .dt.date
+    )
     sessions = history.groupby("pc_session", as_index=False).agg(
         date=("date", "first"),
         songs=("song", "size"),
@@ -1434,9 +1444,16 @@ selected_snapshot = st.sidebar.selectbox(
 )
 snapshot_dir = DATA_DIR / selected_snapshot
 playlog_path = snapshot_dir / "maimai-enriched-playlog.json"
+source_playlog_path = snapshot_dir / "maimai-playlog.json"
 b50_path = snapshot_dir / "maimai-b50.json"
 
 metadata, df_all = load_playlog(playlog_path)
+source_metadata = (
+    read_json(source_playlog_path) if source_playlog_path.is_file() else {}
+)
+fetched_at = source_metadata.get("fetchedAt")
+if not isinstance(fetched_at, str):
+    fetched_at = "Unknown"
 profile = metadata.get("profile") or {}
 player_name = profile.get("userName", "Unknown Player")
 raw_playlog = metadata.get("items", [])
@@ -1445,9 +1462,10 @@ b50_data = load_b50(b50_path)
 
 st.sidebar.caption(f"Records: {len(df_all):,}")
 if b50_data:
-    st.sidebar.caption(
-        f"B50 generated: {b50_data.get('generated_at', 'Unknown')}"
+    generated_at = format_eastern_timestamp(
+        b50_data.get("generated_at") or "Unknown"
     )
+    st.sidebar.caption(f"B50 generated: {generated_at}")
 else:
     st.sidebar.warning("B50 JSON not found for this snapshot.")
 
@@ -1520,7 +1538,8 @@ if b50_data:
 st.title(f"🎵 maimai DX Score Analyzer — {player_name}")
 st.caption(
     f"Snapshot: {selected_snapshot} · "
-    f"Last fetched: {metadata.get('fetchedAt', 'Unknown')}"
+    f"Last fetched: "
+    f"{format_eastern_timestamp(fetched_at)}"
 )
 
 query_record_id = st.query_params.get("record_id")
@@ -1839,11 +1858,14 @@ elif selected_view_label == "🏆 B50":
         )
     else:
         current_version = b50_data.get("current_version", "Unknown")
+        generated_at = format_eastern_timestamp(
+            b50_data.get("generated_at") or "Unknown"
+        )
         st.subheader("🏆 Best 50 Rating")
         st.caption(
             f"Algorithm: {b50_data.get('algorithm', 'Unknown')} · "
             f"Current Version: {current_version} · "
-            f"Generated: {b50_data.get('generated_at', 'Unknown')}"
+            f"Generated: {generated_at}"
         )
 
         total_rating = safe_int(b50_section.get("rating"))

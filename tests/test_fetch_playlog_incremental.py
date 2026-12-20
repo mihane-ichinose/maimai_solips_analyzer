@@ -7,6 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import fetch_playlog
+from scripts.time_utils import EASTERN_TIMEZONE
+
+FIXED_NOW = datetime(2025, 12, 31, 22, 30, tzinfo=EASTERN_TIMEZONE)
 
 
 class FetchPlaylogIncrementalTests(unittest.TestCase):
@@ -19,7 +22,7 @@ class FetchPlaylogIncrementalTests(unittest.TestCase):
                 json.dumps({"items": [{"playlogApiId": "same-id"}]}),
                 encoding="utf-8",
             )
-            today_dir = data_dir / datetime.now().astimezone().strftime("%Y%m%d")
+            today_dir = data_dir / "20251231"
             github_output = Path(temp_dir) / "github-output"
 
             with (
@@ -47,7 +50,7 @@ class FetchPlaylogIncrementalTests(unittest.TestCase):
     def test_new_id_fetches_all_pages_and_reuses_today_snapshot(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             data_dir = Path(temp_dir) / "data"
-            today = datetime.now().astimezone().strftime("%Y%m%d")
+            today = "20251231"
             today_dir = data_dir / today
             snapshot_path = today_dir / "maimai-playlog.json"
             today_dir.mkdir(parents=True)
@@ -70,6 +73,11 @@ class FetchPlaylogIncrementalTests(unittest.TestCase):
 
             with (
                 patch.object(fetch_playlog, "DATA_DIR", data_dir),
+                patch.object(
+                    fetch_playlog,
+                    "now_eastern",
+                    return_value=FIXED_NOW,
+                ),
                 patch.dict(os.environ, {"GITHUB_OUTPUT": str(github_output)}),
                 patch.object(
                     fetch_playlog,
@@ -100,6 +108,7 @@ class FetchPlaylogIncrementalTests(unittest.TestCase):
                 [item["playlogApiId"] for item in saved_snapshot["items"]],
                 ["new-id", "old-id"],
             )
+            self.assertEqual(saved_snapshot["fetchedAt"], "2025-12-31T22:30:00-05:00")
             self.assertEqual(
                 [path.name for path in data_dir.iterdir()],
                 [today],
@@ -109,7 +118,7 @@ class FetchPlaylogIncrementalTests(unittest.TestCase):
     def test_force_bypasses_same_id_no_update_check(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             data_dir = Path(temp_dir) / "data"
-            today = datetime.now().astimezone().strftime("%Y%m%d")
+            today = "20251231"
             today_dir = data_dir / today
             snapshot_path = today_dir / "maimai-playlog.json"
             today_dir.mkdir(parents=True)
@@ -120,6 +129,11 @@ class FetchPlaylogIncrementalTests(unittest.TestCase):
 
             with (
                 patch.object(fetch_playlog, "DATA_DIR", data_dir),
+                patch.object(
+                    fetch_playlog,
+                    "now_eastern",
+                    return_value=FIXED_NOW,
+                ),
                 patch.object(
                     fetch_playlog,
                     "DETAIL_CACHE_FILE",
