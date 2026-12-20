@@ -2,41 +2,14 @@ name: Update private maimai data
 
 on:
   schedule:
-    # 22:00 Eastern: 02:00 UTC during EDT and 03:00 UTC during EST.
     - cron: "0 2 * * *"
-    - cron: "0 3 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  eastern_schedule:
-    runs-on: ubuntu-latest
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    steps:
-      - name: Check whether it is 22:00-22:10 in New York
-        id: check
-        run: |
-          python - <<'PY'
-          import os
-          from datetime import datetime
-          from zoneinfo import ZoneInfo
-
-          scheduled = os.environ["GITHUB_EVENT_NAME"] == "schedule"
-          eastern = datetime.now(ZoneInfo("America/New_York"))
-          in_window = eastern.hour == 22 and eastern.minute <= 10
-          run = "true" if not scheduled or in_window else "false"
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"run={run}\n")
-          PY
-        env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-
   update-data:
-    needs: eastern_schedule
-    if: needs.eastern_schedule.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out app code
