@@ -641,6 +641,12 @@ def get_snapshots() -> list[Path]:
     )
 
 
+def format_play_date(value: Any) -> str:
+    if pd.isna(value):
+        return "—"
+    return format_eastern_timestamp(value)
+
+
 # ============================================================
 # Song database
 # ============================================================
@@ -1842,6 +1848,9 @@ if selected_view_label == "📊 Overview":
                 ]
             ].head(15)
         )
+        top_records["play_date"] = top_records["play_date"].map(
+            format_play_date
+        )
         st.dataframe(
             top_records, use_container_width=True, hide_index=True
         )
@@ -2038,6 +2047,9 @@ elif selected_view_label == "📋 Records":
             "play_date",
         ]
         table_data = table_df[display_columns].copy()
+        table_data["play_date"] = table_data["play_date"].map(
+            format_play_date
+        )
         table_key = (
             f"playlog_cell_records_{selected_snapshot}_"
             f"{st.session_state.get('record_table_generation', 0)}"
@@ -2068,9 +2080,7 @@ elif selected_view_label == "📋 Records":
                 "Internal Level", format="%.1f"
             ),
             "rating": st.column_config.NumberColumn("Rating"),
-            "play_date": st.column_config.DatetimeColumn(
-                "Play Date", format="YYYY-MM-DD HH:mm"
-            ),
+            "play_date": st.column_config.TextColumn("Play Date"),
         }
 
         table_state = st.dataframe(
@@ -2088,7 +2098,9 @@ elif selected_view_label == "📋 Records":
             column_config=column_config,
         )
 
-        csv = sorted_df[display_columns].to_csv(
+        csv_data = sorted_df[display_columns].copy()
+        csv_data["play_date"] = csv_data["play_date"].map(format_play_date)
+        csv = csv_data.to_csv(
             index=False
         ).encode("utf-8-sig")
         st.download_button(
@@ -2127,7 +2139,7 @@ elif selected_view_label == "📋 Records":
             ("Internal Level", selected_record["internal_level"]),
             ("Version", selected_record["version"]),
             ("Notes Designer", selected_record["notes_designer"]),
-            ("Play Date", selected_record["play_date"]),
+            ("Play Date", format_play_date(selected_record["play_date"])),
             (
                 "New Record",
                 "Yes" if selected_record["is_new_record"] else "No",

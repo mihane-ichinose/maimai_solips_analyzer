@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime
 
 from scripts.time_utils import (
     EASTERN_TIMEZONE,
@@ -26,6 +27,13 @@ class EasternTimeTests(unittest.TestCase):
         self.assertEqual(
             format_eastern_timestamp("2026-01-01 03:30:00"),
             "2026-01-01 03:30:00",
+        )
+
+    def test_format_accepts_datetime_values(self):
+        timestamp = datetime.fromisoformat("2026-01-01T03:30:00+00:00")
+        self.assertEqual(
+            format_eastern_timestamp(timestamp),
+            "2025-12-31 22:30:00 (UTC-5:00)",
         )
 
 
