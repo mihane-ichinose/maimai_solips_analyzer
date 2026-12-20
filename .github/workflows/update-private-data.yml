@@ -40,11 +40,29 @@ jobs:
       - name: Install fetch dependency
         run: python -m pip install requests
 
-      - name: Fetch playlog
-        id: fetch
+      - name: Validate or refresh Solips cookie
+        id: solips-cookie
         working-directory: app
         env:
           SOLIPS_COOKIE: ${{ secrets.SOLIPS_COOKIE }}
+          AIME_CARD_NUMBER: ${{ secrets.AIME_CARD_NUMBER }}
+        run: python scripts/refresh_solips_cookie.py
+
+      - name: Update Solips cookie secret
+        if: steps.solips-cookie.outputs.refreshed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GH_SECRET_UPDATE_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN" || {
+            echo "GH_SECRET_UPDATE_TOKEN is required to rotate SOLIPS_COOKIE." >&2
+            exit 1
+          }
+          printf '%s' "$SOLIPS_COOKIE" |
+            gh secret set SOLIPS_COOKIE --repo "$GITHUB_REPOSITORY"
+
+      - name: Fetch playlog
+        id: fetch
+        working-directory: app
         run: python scripts/fetch_playlog.py
 
       - name: Enrich playlog and calculate B50

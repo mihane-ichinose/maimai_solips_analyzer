@@ -99,6 +99,20 @@ playwright install chromium
 your_cookie_here
 ```
 
+### GitHub Actions 自动续期
+
+`update-private-data.yml` 每次运行都会先验证 `SOLIPS_COOKIE`。如果 Solips 返回未授权，
+workflow 会使用 AIME 卡号调用 `card.link` 获取新 Cookie，并更新仓库中的 `SOLIPS_COOKIE`
+Secret。请在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加：
+
+- `AIME_CARD_NUMBER`：20 位 AIME 卡号，作为 Secret 保存。
+- `GH_SECRET_UPDATE_TOKEN`：仅授予本仓库更新 Actions Secrets 权限的 fine-grained token
+  （`Secrets: write`），用于续期时更新 `SOLIPS_COOKIE`。
+- `SOLIPS_COOKIE`：当前有效的 Solips Cookie；首次配置可手动填入，之后失效时由 workflow 更新。
+
+Cookie 仅在明确检测到鉴权失败时才重新获取；网络错误或 Solips 服务错误会使 workflow 失败，
+不会覆盖现有 Secret。
+
 设置文件权限：
 
 ```bash

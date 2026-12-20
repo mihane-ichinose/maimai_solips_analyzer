@@ -26,7 +26,35 @@ DETAIL_DELAY = 0.2
 PAGE_DELAY = 0.2
 TIMEOUT = 30
 
-def create_session():
+
+class AuthenticationError(RuntimeError):
+    pass
+
+
+def _contains_auth_error(data):
+    if isinstance(data, dict):
+        code = data.get("code")
+        status = data.get("httpStatus")
+        if (
+            (isinstance(code, str) and code.upper() in {"UNAUTHORIZED", "FORBIDDEN"})
+            or status in (401, 403)
+        ):
+            return True
+        return any(_contains_auth_error(value) for value in data.values())
+    if isinstance(data, list):
+        return any(_contains_auth_error(value) for value in data)
+    return False
+
+
+def raise_for_status(response):
+    if response.status_code in (401, 403):
+        raise AuthenticationError(
+            f"Solips rejected the session with HTTP {response.status_code}."
+        )
+    response.raise_for_status()
+
+
+def create_session(cookie=None):
     session = requests.Session()
 
     retry = Retry(
@@ -39,15 +67,16 @@ def create_session():
     adapter = HTTPAdapter(max_retries=retry)
     session.mount("https://", adapter)
 
-    cookie = os.environ.get("SOLIPS_COOKIE")
     if cookie is None:
-        cookie_file = PROJECT_DIR / ".solips_cookie"
-        if not cookie_file.exists():
-            raise FileNotFoundError(
-                "Missing SOLIPS_COOKIE environment variable or "
-                ".solips_cookie in project root."
-            )
-        cookie = cookie_file.read_text(encoding="utf-8")
+        cookie = os.environ.get("SOLIPS_COOKIE")
+        if cookie is None:
+            cookie_file = PROJECT_DIR / ".solips_cookie"
+            if not cookie_file.exists():
+                raise FileNotFoundError(
+                    "Missing SOLIPS_COOKIE environment variable or "
+                    ".solips_cookie in project root."
+                )
+            cookie = cookie_file.read_text(encoding="utf-8")
     cookie = cookie.strip()
 
     if not cookie:
@@ -72,6 +101,8 @@ def unwrap_response(response):
         data = data[0]
 
     if isinstance(data, dict) and "error" in data:
+        if _contains_auth_error(data["error"]):
+            raise AuthenticationError("Solips rejected the current session.")
         raise RuntimeError(f"API error: {data['error']}")
 
     if isinstance(data, dict) and "result" in data:
@@ -99,7 +130,7 @@ def fetch_page(session, page):
     }
 
     response = session.get(API_URL, params=params, timeout=TIMEOUT)
-    response.raise_for_status()
+    raise_for_status(response)
 
     return unwrap_response(response.json())
 
@@ -161,7 +192,7 @@ def fetch_playlog_detail(session, playlog_id):
     }
 
     response = session.get(DETAIL_API_URL, params=params, timeout=TIMEOUT)
-    response.raise_for_status()
+    raise_for_status(response)
     return unwrap_response(response.json())
 
 
@@ -275,16 +306,14 @@ def fetch_profile(session):
         params=params,
         timeout=TIMEOUT,
     )
-    response.raise_for_status()
+    raise_for_status(response)
 
     data = unwrap_response(response.json())
 
     user_name = data.get("userName")
 
     if not user_name:
-        raise RuntimeError(
-            f"Could not retrieve Solips username: {data}"
-        )
+        raise AuthenticationError("Could not retrieve the Solips username.")
 
     return {
         "userName": user_name,
