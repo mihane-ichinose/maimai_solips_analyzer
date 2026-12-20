@@ -45,6 +45,7 @@ maimai_solips_analyzer/
 ├── img/
 │   └── thumbnails/             # 本地歌曲封面（{song_id}.webp）
 ├── .solips_cookie              # Solips 登录 Cookie
+├── .aime_card_number            # 本地 Cookie 自动续期用的 AIME 卡号
 ├── .gitignore
 ├── requirements.txt
 └── README.md
@@ -113,6 +114,10 @@ Secret。请在 GitHub 仓库的 **Settings → Secrets and variables → Action
 Cookie 仅在明确检测到鉴权失败时才重新获取；网络错误或 Solips 服务错误会使 workflow 失败，
 不会覆盖现有 Secret。
 
+本地运行 `./run_all.sh` 时会在抓取前验证 `.solips_cookie`；如果已失效，会读取项目根目录
+`.aime_card_number` 中的 20 位卡号获取新 Cookie 并更新本地文件。将卡号单独保存为该文件内容，
+无需额外设置环境变量。GitHub Actions 仍通过 `AIME_CARD_NUMBER` Secret 提供卡号。
+
 设置文件权限：
 
 ```bash
@@ -122,6 +127,7 @@ chmod 600 .solips_cookie
 **安全提示：**
 
 - 不要将 `.solips_cookie` 提交到 Git。
+- 不要将 `.aime_card_number` 提交到 Git。
 - 不要公开分享 Cookie。
 - Cookie 可以访问你的个人登录会话，应当妥善保管。
 

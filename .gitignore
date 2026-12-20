@@ -1,4 +1,5 @@
 .solips_cookie
+.aime_card_number
 .venv
 .DS_Store
 /data/*

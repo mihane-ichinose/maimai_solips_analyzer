@@ -20,6 +20,7 @@ else:
     )
 
 CARD_LINK_API_URL = "https://solips.app/api/trpc/card.link"
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 
 def request_card_cookie(card_number):
@@ -93,6 +94,32 @@ def _write_github_env(cookie):
             file.write(f"SOLIPS_COOKIE={cookie}\n")
 
 
+def _write_local_cookie(cookie):
+    if "\n" in cookie or "\r" in cookie:
+        raise ValueError("Solips returned a cookie with an unsupported newline.")
+
+    cookie_file = PROJECT_DIR / ".solips_cookie"
+    descriptor = os.open(
+        cookie_file,
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+        0o600,
+    )
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        file.write(f"{cookie}\n")
+    os.chmod(cookie_file, 0o600)
+
+
+def _read_card_number():
+    card_number = os.environ.get("AIME_CARD_NUMBER", "").strip()
+    if card_number:
+        return card_number
+
+    card_file = PROJECT_DIR / ".aime_card_number"
+    if card_file.exists():
+        return card_file.read_text(encoding="utf-8").strip()
+    return ""
+
+
 def _set_github_output(name, value):
     output_file = os.environ.get("GITHUB_OUTPUT")
     if output_file:
@@ -101,11 +128,20 @@ def _set_github_output(name, value):
 
 
 def main():
+    current_cookie = os.environ.get("SOLIPS_COOKIE")
+    if current_cookie is None:
+        cookie_file = PROJECT_DIR / ".solips_cookie"
+        current_cookie = (
+            cookie_file.read_text(encoding="utf-8") if cookie_file.exists() else ""
+        )
+
     cookie, refreshed = get_valid_cookie(
-        os.environ.get("SOLIPS_COOKIE", ""),
-        os.environ.get("AIME_CARD_NUMBER", ""),
+        current_cookie,
+        _read_card_number(),
     )
-    _write_github_env(cookie)
+    _write_local_cookie(cookie)
+    if os.environ.get("GITHUB_ENV"):
+        _write_github_env(cookie)
     _set_github_output("refreshed", str(refreshed).lower())
     print(
         "Solips cookie refreshed."

@@ -12,6 +12,9 @@ fi
 
 cd "$PROJECT_DIR"
 
+"$VENV_PYTHON" scripts/refresh_solips_cookie.py
+unset SOLIPS_COOKIE
+
 "$VENV_PYTHON" scripts/fetch_playlog.py
 "$VENV_PYTHON" scripts/enrich_playlog.py
 "$VENV_PYTHON" scripts/enrich_b50.py
