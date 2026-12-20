@@ -354,7 +354,7 @@ data/maimai-playlog-details.json
 
 请勿将 Cookie 或 Token 提交到 Git。Secret 只隐藏数据仓库的访问凭证；如果 Streamlit App 本身公开，页面上展示的成绩仍对访客可见。
 
-PNG 导出需要 Playwright Chromium。若部署环境尚未安装浏览器，首次生成 PNG 时 Dashboard 会尝试自动下载；请确保应用环境可以访问 Playwright 浏览器下载源。也可以在该环境手动运行 `python -m playwright install chromium`。
+PNG 导出需要 Playwright Chromium 及其 Linux 运行库。根目录的 `packages.txt` 为 Streamlit Community Cloud 安装 Chromium 运行库和所需字体；部署环境尚未安装浏览器时，首次生成 PNG 会尝试自动下载。请确保应用环境可以访问 Playwright 浏览器下载源。也可以在其他 Linux 环境手动运行 `python -m playwright install --with-deps chromium`。
 
 `scripts/extract_songs.py` 从代码仓库已保存的 `js_bundles/` 文件提取曲库，不会自行下载 Solips 最新 JS Bundle。若 Solips 更新了 Bundle，需要先更新 `js_bundles/` 中的文件；之后手动运行或由相关代码变更触发的 `Sync private song assets` 工作流会提取曲库并补下缺失封面。
 
