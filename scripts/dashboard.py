@@ -16,6 +16,7 @@ import pandas as pd
 import plotly.express as px
 import requests
 import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 
 
 # ============================================================
@@ -112,7 +113,10 @@ def sync_private_data(repo: str, branch: str, token: str) -> str:
 
 def get_private_data_root() -> Path:
     secret_names = ("DATA_REPO", "DATA_BRANCH", "DATA_REPO_TOKEN")
-    configured = [name in st.secrets for name in secret_names]
+    try:
+        configured = [name in st.secrets for name in secret_names]
+    except StreamlitSecretNotFoundError:
+        return ROOT
     if not any(configured):
         return ROOT
     if not all(configured):
