@@ -1,0 +1,42 @@
+name: Sync private song assets
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - data/maimai-songs.json
+      - img/thumbnails/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync-assets:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out app code
+        uses: actions/checkout@v4
+        with:
+          path: app
+
+      - name: Check out private data
+        uses: actions/checkout@v4
+        with:
+          repository: mihane-ichinose/maimai-solips-data
+          token: ${{ secrets.DATA_REPO_WRITE_TOKEN }}
+          path: data-store
+
+      - name: Copy song database and thumbnails
+        run: |
+          mkdir -p data-store/data data-store/img/thumbnails
+          cp app/data/maimai-songs.json data-store/data/maimai-songs.json
+          rsync -a --delete app/img/thumbnails/ data-store/img/thumbnails/
+          git -C data-store config user.name "github-actions[bot]"
+          git -C data-store config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C data-store add data/maimai-songs.json img/thumbnails
+          if ! git -C data-store diff --cached --quiet; then
+            git -C data-store commit -m "Sync song database and thumbnails"
+            git -C data-store push
+          fi

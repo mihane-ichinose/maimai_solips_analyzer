@@ -4,10 +4,13 @@ import base64
 import hashlib
 import html
 import json
+import shutil
 import tempfile
 from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import quote
+from zipfile import ZipFile
 
 import pandas as pd
 import plotly.express as px
@@ -32,62 +35,86 @@ def sync_private_data(repo: str, branch: str, token: str) -> str:
         "Authorization": f"Bearer {token}",
         "X-GitHub-Api-Version": "2022-11-28",
     }
-    tree_url = (
-        f"https://api.github.com/repos/{repo}/git/trees/"
-        f"{quote(branch, safe='')}?recursive=1"
-    )
-    tree_response = requests.get(tree_url, headers=headers, timeout=30)
-    tree_response.raise_for_status()
-    tree_data = tree_response.json()
-    if tree_data.get("truncated"):
-        raise RuntimeError("Private data repository tree is too large to load.")
-
-    data_files = [
-        entry for entry in tree_data.get("tree", [])
-        if entry.get("type") == "blob"
-        and entry.get("path", "").startswith("data/")
-        and entry.get("path", "").endswith(".json")
-    ]
-    if not data_files:
-        raise FileNotFoundError(
-            "No JSON files found under data/ in the private data repository."
-        )
-
     cache_id = hashlib.sha256(f"{repo}@{branch}".encode()).hexdigest()[:16]
-    data_dir = Path(tempfile.gettempdir()) / "maimai-solips-data" / cache_id
-    data_dir.mkdir(parents=True, exist_ok=True)
+    data_root = Path(tempfile.gettempdir()) / "maimai-solips-data" / cache_id
+    data_root.parent.mkdir(parents=True, exist_ok=True)
+    archive_path = None
     downloaded_paths = set()
+    archive_url = (
+        f"https://api.github.com/repos/{repo}/zipball/"
+        f"{quote(branch, safe='')}"
+    )
 
-    for entry in data_files:
-        relative_path = Path(entry["path"])
-        if ".." in relative_path.parts:
-            raise ValueError("Invalid path in private data repository.")
-        destination = data_dir.joinpath(*relative_path.parts[1:])
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        blob_response = requests.get(
-            f"https://api.github.com/repos/{repo}/git/blobs/{entry['sha']}",
-            headers={
-                **headers,
-                "Accept": "application/vnd.github.raw+json",
-            },
-            timeout=60,
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=data_root.parent, suffix=".zip", delete=False
+        ) as archive_file:
+            archive_path = Path(archive_file.name)
+            with requests.get(
+                archive_url,
+                headers=headers,
+                timeout=(30, 180),
+                stream=True,
+            ) as response:
+                response.raise_for_status()
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if chunk:
+                        archive_file.write(chunk)
+
+        with ZipFile(archive_path) as archive:
+            for entry in archive.infolist():
+                if entry.is_dir():
+                    continue
+                archive_parts = PurePosixPath(entry.filename).parts
+                if len(archive_parts) < 3 or archive_parts[0] in (".", ".."):
+                    continue
+
+                relative_path = PurePosixPath(*archive_parts[1:])
+                if relative_path.is_absolute() or ".." in relative_path.parts:
+                    raise ValueError("Invalid path in private data repository.")
+                is_json = (
+                    relative_path.parts[0] == "data"
+                    and relative_path.suffix.lower() == ".json"
+                )
+                is_thumbnail = (
+                    relative_path.parts[:2] == ("img", "thumbnails")
+                    and relative_path.suffix.lower() == ".webp"
+                )
+                if not (is_json or is_thumbnail):
+                    continue
+
+                destination = data_root.joinpath(*relative_path.parts)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(entry) as source, destination.open("wb") as target:
+                    shutil.copyfileobj(source, target)
+                downloaded_paths.add(relative_path.as_posix())
+    finally:
+        if archive_path is not None:
+            archive_path.unlink(missing_ok=True)
+
+    songs_path = data_root / "data" / "maimai-songs.json"
+    if not songs_path.is_file():
+        raise FileNotFoundError(
+            "data/maimai-songs.json is missing from the private data repository."
         )
-        blob_response.raise_for_status()
-        destination.write_bytes(blob_response.content)
-        downloaded_paths.add(destination.relative_to(data_dir).as_posix())
 
-    for existing_path in data_dir.rglob("*.json"):
-        if existing_path.relative_to(data_dir).as_posix() not in downloaded_paths:
-            existing_path.unlink()
+    for subdirectory, suffix in (("data", ".json"), ("img/thumbnails", ".webp")):
+        existing_root = data_root / subdirectory
+        if not existing_root.exists():
+            continue
+        for existing_path in existing_root.rglob(f"*{suffix}"):
+            relative_path = existing_path.relative_to(data_root).as_posix()
+            if relative_path not in downloaded_paths:
+                existing_path.unlink()
 
-    return str(data_dir)
+    return str(data_root)
 
 
-def get_data_dir() -> Path:
+def get_private_data_root() -> Path:
     secret_names = ("DATA_REPO", "DATA_BRANCH", "DATA_REPO_TOKEN")
     configured = [name in st.secrets for name in secret_names]
     if not any(configured):
-        return ROOT / "data"
+        return ROOT
     if not all(configured):
         raise RuntimeError(
             "Configure DATA_REPO, DATA_BRANCH, and DATA_REPO_TOKEN "
@@ -98,17 +125,19 @@ def get_data_dir() -> Path:
     if len(repo.split("/")) != 2 or not all(repo.split("/")):
         raise ValueError("DATA_REPO must use the owner/repository format.")
 
-    with st.spinner("Loading private score data..."):
-        data_dir = Path(sync_private_data(
+    with st.spinner("Loading private score data and thumbnails..."):
+        data_root = Path(sync_private_data(
             repo,
             str(st.secrets["DATA_BRANCH"]),
             str(st.secrets["DATA_REPO_TOKEN"]),
         ))
-    return data_dir
+    return data_root
 
 
-DATA_DIR = get_data_dir()
+PRIVATE_DATA_ROOT = get_private_data_root()
+DATA_DIR = PRIVATE_DATA_ROOT / "data"
 SONGS_PATH = DATA_DIR / "maimai-songs.json"
+THUMBNAILS_DIR = PRIVATE_DATA_ROOT / "img" / "thumbnails"
 
 DIFFICULTY_MAP = {
     1: "BASIC", 2: "ADVANCED", 3: "EXPERT",
