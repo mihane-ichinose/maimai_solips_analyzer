@@ -5,6 +5,8 @@ import hashlib
 import html
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from pathlib import PurePosixPath
@@ -1358,6 +1360,33 @@ def export_b50_png(
     """
 
     with sync_playwright() as p:
+        if not Path(p.chromium.executable_path).is_file():
+            install = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "playwright",
+                    "install",
+                    "chromium",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if install.returncode != 0:
+                details = (install.stderr or install.stdout).strip()
+                raise RuntimeError(
+                    "Playwright Chromium is missing and could not be "
+                    "installed automatically. Run "
+                    "`python -m playwright install chromium` in the app "
+                    f"environment. {details}"
+                )
+            if not Path(p.chromium.executable_path).is_file():
+                raise RuntimeError(
+                    "Playwright Chromium installation completed, but its "
+                    "executable is still missing."
+                )
+
         browser = p.chromium.launch()
         page = browser.new_page(
             viewport={"width": 1800, "height": 1200},
