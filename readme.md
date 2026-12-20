@@ -340,7 +340,7 @@ data/maimai-playlog-details.json
 2. 在应用代码仓库的 **Settings → Secrets and variables → Actions** 添加：
    - `SOLIPS_COOKIE`：Solips 登录 Cookie。
    - `DATA_REPO_WRITE_TOKEN`：仅授权访问数据私有仓库、具有 Contents 读写权限的 fine-grained token。
-3. Actions 工作流每天 **22:00 EST（03:00 UTC）** 运行一次，也可以在 Actions 页面手动运行。它会从数据仓库恢复历史数据，调用本仓库的抓取、补全脚本，再把 JSON 更新推送回私有仓库。若第一页最新记录 ID 与最新快照相同，会在抓取第一页后停止，不运行补全、不写 JSON，也不提交；有新记录时则抓取所有页，并更新当天的快照。该时间固定按 EST（UTC-5）计算；夏令时期间会是美东当地时间 23:00。
+3. Actions 工作流每天 **22:00 EST（03:00 UTC）** 运行一次，也可以在 Actions 页面手动运行。它会先从本仓库的 JS Bundle 提取曲库并下载缺少的封面，再从私有数据仓库恢复历史成绩，抓取 Playlog 并在有新记录时补全和计算 B50，最后把有变化的 JSON 和封面推送回私有仓库。若第一页最新记录 ID 与最新快照相同，会跳过成绩补全；无数据或资产变化时不会产生提交。该时间固定按 EST（UTC-5）计算；夏令时期间会是美东当地时间 23:00。
 4. 推送 `data/maimai-songs.json` 或 `img/thumbnails/` 的更改到 `main` 后，`Sync private song assets` 工作流会自动把曲库和封面同步到私有仓库；也可以在 Actions 页面手动运行该工作流。
 5. 在 Streamlit Community Cloud 的 App **Settings → Secrets** 添加只读访问配置：
 
@@ -353,6 +353,8 @@ data/maimai-playlog-details.json
    这个 token 只需要对数据仓库有 Contents 读取权限。Dashboard 会从私有仓库读取 JSON 和封面；建议与 Actions 使用的写入 token 分开创建。
 
 请勿将 Cookie 或 Token 提交到 Git。Secret 只隐藏数据仓库的访问凭证；如果 Streamlit App 本身公开，页面上展示的成绩仍对访客可见。
+
+`scripts/extract_songs.py` 从代码仓库已保存的 `js_bundles/` 文件提取曲库，不会自行下载 Solips 最新 JS Bundle。若 Solips 更新了 Bundle，需要先更新 `js_bundles/` 中的文件；之后定时或手动 Actions 会提取曲库并补下缺失封面。
 
 ### Overview
 
