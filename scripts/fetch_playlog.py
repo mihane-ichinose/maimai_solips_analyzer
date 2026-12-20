@@ -1,4 +1,5 @@
 
+import argparse
 import json
 import os
 import time
@@ -285,25 +286,38 @@ def fetch_profile(session):
         "userName": user_name,
     }
 
-def main():
-    # Use one date for the entire run.
-    today = datetime.now().astimezone().strftime("%Y%m%d")
-    output_dir = DATA_DIR / today
-    output_dir.mkdir(parents=True, exist_ok=True)
 
-    output_file = output_dir / "maimai-playlog.json"
+def get_latest_playlog_id():
+    snapshots = sorted(
+        DATA_DIR.glob("*/maimai-playlog.json"),
+        key=lambda path: path.parent.name,
+        reverse=True,
+    )
+    if not snapshots:
+        return None
 
+    with snapshots[0].open("r", encoding="utf-8") as file:
+        snapshot = json.load(file)
+    items = snapshot.get("items", [])
+    if not items:
+        return None
+
+    playlog_id = items[0].get("playlogApiId")
+    return str(playlog_id) if playlog_id is not None else None
+
+
+def set_github_output(name, value):
+    output_file = os.environ.get("GITHUB_OUTPUT")
+    if not output_file:
+        return
+    with Path(output_file).open("a", encoding="utf-8") as file:
+        file.write(f"{name}={value}\n")
+
+
+def main(force=False):
     session = create_session()
 
-    print("Fetching Solips profile...")
-    profile = fetch_profile(session)
-
-    print(f"Player: {profile['userName']}")
-
     print("\nFetching maimai Playlog...")
-    
-    print(f"Date folder: {output_dir}")
-
     first_page = fetch_page(session, 1)
 
     if first_page.get("status") != "ready":
@@ -311,8 +325,25 @@ def main():
             f"Playlog is not ready: {first_page.get('status')}"
         )
 
+    first_items = list(first_page.get("items", []))
+    latest_playlog_id = (
+        str(first_items[0].get("playlogApiId"))
+        if first_items and first_items[0].get("playlogApiId") is not None
+        else None
+    )
+    previous_playlog_id = get_latest_playlog_id()
+
+    if not first_items or (
+        not force
+        and latest_playlog_id is not None
+        and latest_playlog_id == previous_playlog_id
+    ):
+        print("No new Playlog. Nothing was saved.")
+        set_github_output("updated", "false")
+        return
+
     total_pages = int(first_page["totalPages"])
-    all_items = list(first_page.get("items", []))
+    all_items = first_items
 
     print(f"Total pages: {total_pages}")
     print(f"Page 1: {len(all_items)} records")
@@ -334,6 +365,10 @@ def main():
 
         time.sleep(PAGE_DELAY)
 
+    print("\nFetching Solips profile...")
+    profile = fetch_profile(session)
+    print(f"Player: {profile['userName']}")
+
     detail_cache = load_detail_cache()
     failed_detail_ids = enrich_playlog_details(
         session,
@@ -350,6 +385,8 @@ def main():
         "items": all_items,
     }
 
+    today = datetime.now().astimezone().strftime("%Y%m%d")
+    output_file = DATA_DIR / today / "maimai-playlog.json"
     write_json_atomic(output_file, result)
     sync_details_into_snapshots(detail_cache)
 
@@ -357,6 +394,7 @@ def main():
     print(f"Pages: {total_pages}")
     print(f"Records: {len(all_items)}")
     print(f"Saved: {output_file}")
+    set_github_output("updated", "true")
     if failed_detail_ids:
         raise RuntimeError(
             f"Failed to fetch details for {len(failed_detail_ids)} records. "
@@ -365,4 +403,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Fetch all pages even if the latest Playlog ID is unchanged.",
+    )
+    main(force=parser.parse_args().force)

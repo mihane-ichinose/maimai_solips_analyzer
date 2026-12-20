@@ -316,7 +316,7 @@ data/maimai-playlog-details.json
 - After Rating
 - Combo Status
 
-如果个别详情请求失败，脚本会保留已获取的数据并报告失败；再次运行时会重试缺少的记录。
+如果个别详情请求失败，脚本会保留已获取的数据并报告失败。默认情况下，若第一页第一条记录 ID 与最新快照相同，脚本会停止且不写入任何文件；需要重试缺少的详情时，可运行 `.venv/bin/python scripts/fetch_playlog.py --force` 强制重新抓取。
 没有详情的记录仍可显示普通成绩，但判定详情、track 和 Rating Before/After 暂时不可用。
 
 每日 PC 统计根据详情中的 `info.track` 识别一局中的曲目顺序，并结合相邻游玩时间分组；
@@ -340,7 +340,7 @@ data/maimai-playlog-details.json
 2. 在应用代码仓库的 **Settings → Secrets and variables → Actions** 添加：
    - `SOLIPS_COOKIE`：Solips 登录 Cookie。
    - `DATA_REPO_WRITE_TOKEN`：仅授权访问数据私有仓库、具有 Contents 读写权限的 fine-grained token。
-3. Actions 工作流每天 **22:00 EST（03:00 UTC）** 运行一次，也可以在 Actions 页面手动运行。它会从数据仓库恢复历史数据，调用本仓库的抓取、补全脚本，再把 JSON 更新推送回私有仓库。该时间固定按 EST（UTC-5）计算；夏令时期间会是美东当地时间 23:00。
+3. Actions 工作流每天 **22:00 EST（03:00 UTC）** 运行一次，也可以在 Actions 页面手动运行。它会从数据仓库恢复历史数据，调用本仓库的抓取、补全脚本，再把 JSON 更新推送回私有仓库。若第一页最新记录 ID 与最新快照相同，会在抓取第一页后停止，不运行补全、不写 JSON，也不提交；有新记录时则抓取所有页，并更新当天的快照。该时间固定按 EST（UTC-5）计算；夏令时期间会是美东当地时间 23:00。
 4. 推送 `data/maimai-songs.json` 或 `img/thumbnails/` 的更改到 `main` 后，`Sync private song assets` 工作流会自动把曲库和封面同步到私有仓库；也可以在 Actions 页面手动运行该工作流。
 5. 在 Streamlit Community Cloud 的 App **Settings → Secrets** 添加只读访问配置：
 
