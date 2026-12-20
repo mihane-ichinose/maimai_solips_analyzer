@@ -4,3 +4,4 @@
 /data/*
 !/data/maimai-songs.json
 /maimai-dashboard*.html
+__pycache__/
