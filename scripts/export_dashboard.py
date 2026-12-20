@@ -413,12 +413,12 @@ function dailyPc(records){
  const sessions=[];let session=null,previousTime=null,previousTrack=null;
  for(const r of ordered){const time=new Date(r.play_date),track=r.track!==null&&r.track!==undefined&&Number.isFinite(Number(r.track))?Number(r.track):null,gap=previousTime?(time-previousTime)/1000:0;
   const starts=!session||gap>1800||(track!==null&&(track===1||(previousTrack!==null&&track<=previousTrack)));
-  if(starts){session={date:time.toISOString().slice(0,10),songs:0};sessions.push(session)}
-  session.songs++;previousTime=time;previousTrack=track;
+  if(starts){session={date:time.toISOString().slice(0,10),songs:0,firstTime:time.getTime(),lastTime:time.getTime()};sessions.push(session)}
+  session.songs++;session.lastTime=time.getTime();previousTime=time;previousTrack=track;
  }
- const byDate=new Map();for(const s of sessions){const row=byDate.get(s.date)||{date:s.date,pc:0,songs:0};row.pc++;row.songs+=s.songs;byDate.set(s.date,row)}
+ const byDate=new Map();for(const s of sessions){const row=byDate.get(s.date)||{date:s.date,pc:0,songs:0,duration:0};row.pc++;row.songs+=s.songs;row.duration+=s.lastTime-s.firstTime;byDate.set(s.date,row)}
  const rows=[...byDate.values()];
- for(const row of rows){const times=ordered.filter(r=>new Date(r.play_date).toISOString().slice(0,10)===row.date).map(r=>new Date(r.play_date).getTime());const minutes=Math.floor((Math.max(...times)-Math.min(...times))/60000);row.duration=`${Math.floor(minutes/60)}h${String(minutes%60).padStart(2,"0")}m`}
+ for(const row of rows){const minutes=Math.floor(row.duration/60000);row.duration=`${Math.floor(minutes/60)}h${String(minutes%60).padStart(2,"0")}m`}
  return rows;
 }
 function comboLabel(value){const v=String(value??"").trim().toUpperCase();return ({"0":"","1":"","2":"FC","3":"FC+","NONE":"","MAIMAI_COMBO_STATUS_NONE":"","FULL_COMBO":"FC","MAIMAI_COMBO_STATUS_FULL_COMBO":"FC","FULL_COMBO_PLUS":"FC+","MAIMAI_COMBO_STATUS_FULL_COMBO_PLUS":"FC+","ALL_PERFECT":"AP","MAIMAI_COMBO_STATUS_ALL_PERFECT":"AP","ALL_PERFECT_PLUS":"AP+","MAIMAI_COMBO_STATUS_ALL_PERFECT_PLUS":"AP+"})[v]??v}

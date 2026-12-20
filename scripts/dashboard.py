@@ -908,40 +908,30 @@ def build_daily_pc_counts(records: pd.DataFrame) -> pd.DataFrame:
 
     history["pc_session"] = session_ids
     history["date"] = history["play_date"].dt.tz_convert(None).dt.date
-    daily_times = history.groupby("date", as_index=False).agg(
-        first_play=("play_date", "min"),
-        last_play=("play_date", "max"),
-    )
-    duration_minutes = (
-        (daily_times["last_play"] - daily_times["first_play"])
-        .dt.total_seconds()
-        .floordiv(60)
-        .astype(int)
-    )
-    daily_times["duration"] = duration_minutes.map(
-        lambda minutes: f"{minutes // 60}h{minutes % 60:02d}m"
-    )
-
     sessions = history.groupby("pc_session", as_index=False).agg(
         date=("date", "first"),
         songs=("song", "size"),
+        first_play=("play_date", "min"),
+        last_play=("play_date", "max"),
     )
+    sessions["duration_seconds"] = (
+        sessions["last_play"] - sessions["first_play"]
+    ).dt.total_seconds()
     daily_pc = (
         sessions.groupby("date", as_index=False)
         .agg(
             pc=("pc_session", "size"),
             songs=("songs", "sum"),
+            duration_seconds=("duration_seconds", "sum"),
         )
     )
-    return (
-        daily_pc.merge(
-            daily_times[["date", "duration"]],
-            on="date",
-            how="left",
-        )
-        .sort_values("date", kind="stable")
-        .reset_index(drop=True)
+    duration_minutes = daily_pc["duration_seconds"].floordiv(60).astype(int)
+    daily_pc["duration"] = duration_minutes.map(
+        lambda minutes: f"{minutes // 60}h{minutes % 60:02d}m"
     )
+    return daily_pc.drop(columns="duration_seconds").sort_values(
+        "date", kind="stable"
+    ).reset_index(drop=True)
 
 
 def build_music_id_lookup(records: list[dict]) -> dict:
