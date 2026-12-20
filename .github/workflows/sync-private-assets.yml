@@ -5,6 +5,9 @@ on:
     branches:
       - main
     paths:
+      - js_bundles/**
+      - scripts/extract_songs.py
+      - scripts/download_thumbnails.py
       - data/maimai-songs.json
       - img/thumbnails/**
   workflow_dispatch:
@@ -28,7 +31,30 @@ jobs:
           token: ${{ secrets.DATA_REPO_WRITE_TOKEN }}
           path: data-store
 
-      - name: Copy song database and thumbnails
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Restore private thumbnails
+        run: |
+          mkdir -p app/data app/img/thumbnails
+          if [ -d data-store/img/thumbnails ]; then
+            rsync -a --ignore-existing data-store/img/thumbnails/ app/img/thumbnails/
+          fi
+
+      - name: Extract songs and download missing thumbnails
+        working-directory: app
+        run: |
+          python scripts/extract_songs.py
+          python scripts/download_thumbnails.py
+
+      - name: Publish song database and thumbnails
         run: |
           mkdir -p data-store/data data-store/img/thumbnails
           cp app/data/maimai-songs.json data-store/data/maimai-songs.json

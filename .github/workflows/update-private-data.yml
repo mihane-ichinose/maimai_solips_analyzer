@@ -29,28 +29,13 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Restore private data and thumbnails
+      - name: Restore private score data
         run: |
           mkdir -p app/data
           if [ -d data-store/data ]; then
             cp -R data-store/data/. app/data/
           fi
-          mkdir -p app/img/thumbnails
-          if [ -d data-store/img/thumbnails ]; then
-            rsync -a data-store/img/thumbnails/ app/img/thumbnails/
-          fi
           test -f app/data/maimai-songs.json
-
-      - name: Extract songs and download missing thumbnails
-        working-directory: app
-        run: |
-          python scripts/extract_songs.py
-          python scripts/download_thumbnails.py
 
       - name: Install fetch dependency
         run: python -m pip install requests
@@ -69,16 +54,15 @@ jobs:
           python scripts/enrich_playlog.py
           python scripts/enrich_b50.py
 
-      - name: Publish JSON and thumbnails to private data repository
+      - name: Publish playlog JSON to private data repository
+        if: steps.fetch.outputs.updated == 'true'
         run: |
           mkdir -p data-store/data
-          mkdir -p data-store/img/thumbnails
           cp -R app/data/. data-store/data/
-          rsync -a --delete app/img/thumbnails/ data-store/img/thumbnails/
           git -C data-store config user.name "github-actions[bot]"
           git -C data-store config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C data-store add data img/thumbnails
+          git -C data-store add data
           if ! git -C data-store diff --cached --quiet; then
-            git -C data-store commit -m "Update maimai data and assets"
+            git -C data-store commit -m "Update maimai playlog data"
             git -C data-store push
           fi
