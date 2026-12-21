@@ -2,11 +2,15 @@ name: Update private maimai data
 
 on:
   schedule:
-    - cron: "0 2 * * *"
+    - cron: "*/5 3 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: update-private-maimai-daily
+  cancel-in-progress: false
 
 jobs:
   update-data:
@@ -37,10 +41,29 @@ jobs:
           fi
           test -f app/data/maimai-songs.json
 
+      - name: Check whether the daily update already ran
+        id: daily
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          today="$(TZ=America/New_York date +%Y%m%d)"
+          marker="data-store/.maimai-last-success.txt"
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] &&
+             [ -f "$marker" ] &&
+             [ "$(cat "$marker")" = "$today" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Already ran successfully for $today in America/New_York."
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "No successful run recorded for $today."
+          fi
+
       - name: Install fetch dependency
+        if: steps.daily.outputs.run == 'true'
         run: python -m pip install requests
 
       - name: Validate or refresh Solips cookie
+        if: steps.daily.outputs.run == 'true'
         id: solips-cookie
         working-directory: app
         env:
@@ -49,7 +72,7 @@ jobs:
         run: python scripts/refresh_solips_cookie.py
 
       - name: Update Solips cookie secret
-        if: steps.solips-cookie.outputs.refreshed == 'true'
+        if: steps.daily.outputs.run == 'true' && steps.solips-cookie.outputs.refreshed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GH_SECRET_UPDATE_TOKEN }}
         run: |
@@ -61,19 +84,20 @@ jobs:
             gh secret set SOLIPS_COOKIE --repo "$GITHUB_REPOSITORY"
 
       - name: Fetch playlog
+        if: steps.daily.outputs.run == 'true'
         id: fetch
         working-directory: app
         run: python scripts/fetch_playlog.py
 
       - name: Enrich playlog and calculate B50
-        if: steps.fetch.outputs.updated == 'true'
+        if: steps.daily.outputs.run == 'true' && steps.fetch.outputs.updated == 'true'
         working-directory: app
         run: |
           python scripts/enrich_playlog.py
           python scripts/enrich_b50.py
 
       - name: Publish playlog JSON to private data repository
-        if: steps.fetch.outputs.updated == 'true'
+        if: steps.daily.outputs.run == 'true' && steps.fetch.outputs.updated == 'true'
         run: |
           mkdir -p data-store/data
           cp -R app/data/. data-store/data/
@@ -82,5 +106,18 @@ jobs:
           git -C data-store add data
           if ! git -C data-store diff --cached --quiet; then
             git -C data-store commit -m "Update maimai playlog data"
+            git -C data-store push
+          fi
+
+      - name: Record successful daily run
+        if: steps.daily.outputs.run == 'true'
+        run: |
+          today="$(TZ=America/New_York date +%Y%m%d)"
+          printf '%s\n' "$today" > data-store/.maimai-last-success.txt
+          git -C data-store config user.name "github-actions[bot]"
+          git -C data-store config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C data-store add .maimai-last-success.txt
+          if ! git -C data-store diff --cached --quiet; then
+            git -C data-store commit -m "Record successful maimai daily update"
             git -C data-store push
           fi

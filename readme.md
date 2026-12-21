@@ -360,7 +360,7 @@ data/maimai-playlog-details.json
 2. 在应用代码仓库的 **Settings → Secrets and variables → Actions** 添加：
    - `SOLIPS_COOKIE`：Solips 登录 Cookie。
    - `DATA_REPO_WRITE_TOKEN`：仅授权访问数据私有仓库、具有 Contents 读写权限的 fine-grained token。
-3. `Update private maimai data` 工作流每天在 **02:00 UTC** 自动运行（美东夏令时为 22:00，冬令时为 21:00）；也可以在 Actions 页面手动运行。它只抓取 Playlog 和详情；若第一页最新记录 ID 与最新快照相同，会停止且不写入数据。检测到新记录时才抓取所有页、补全成绩、计算 B50，并将日期快照和详情缓存推送回私有仓库。所有生成的时间戳、快照日期及 Dashboard 游玩日期均使用 `America/New_York` 美东时区，自动适配夏令时。
+3. `Update private maimai data` 工作流每天在 UTC **02:00–02:55** 每 5 分钟检查一次，并通过私有数据仓库中的美东日期标记保证定时触发每天只成功执行一次；Actions 页面手动运行会强制执行，不受当天标记限制。若当天定时运行已成功，后续定时触发直接退出且不抓取或提交。它只抓取 Playlog 和详情；若第一页最新记录 ID 与最新快照相同，会停止且仍记录当天成功，且不写入成绩数据。检测到新记录时才抓取所有页、补全成绩、计算 B50，并将日期快照和详情缓存推送回私有仓库。所有生成的时间戳、快照日期及 Dashboard 游玩日期均使用 `America/New_York` 美东时区，自动适配夏令时。
 4. `Sync private song assets` 工作流独立负责曲库和封面：从 JS Bundle 提取曲库、下载缺少的封面，并把结果同步到私有仓库。更新 `js_bundles/`、相关脚本或 `img/thumbnails/` 并推送到 `main` 时会自动运行；也可以在 Actions 页面手动运行。没有变化时不会产生提交。
 5. 在 Streamlit Community Cloud 的 App **Settings → Secrets** 添加只读访问配置：
 
