@@ -150,6 +150,56 @@ DATA_DIR = PRIVATE_DATA_ROOT / "data"
 SONGS_PATH = DATA_DIR / "maimai-songs.json"
 THUMBNAILS_DIR = PRIVATE_DATA_ROOT / "img" / "thumbnails"
 
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_private_data_commit(repo: str, branch: str, token: str) -> str:
+    response = requests.get(
+        f"https://api.github.com/repos/{repo}/commits/{quote(branch, safe='')}",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    return str(response.json()["sha"])
+
+
+@st.fragment(run_every=300)
+def refresh_private_data_if_changed() -> None:
+    secret_names = ("DATA_REPO", "DATA_BRANCH", "DATA_REPO_TOKEN")
+    try:
+        configured = [name in st.secrets for name in secret_names]
+    except StreamlitSecretNotFoundError:
+        return
+    if not all(configured):
+        return
+
+    repo = str(st.secrets["DATA_REPO"])
+    branch = str(st.secrets["DATA_BRANCH"])
+    token = str(st.secrets["DATA_REPO_TOKEN"])
+    try:
+        commit_sha = get_private_data_commit(repo, branch, token)
+    except requests.RequestException as error:
+        print(f"Could not check the private data repository: {error}")
+        return
+
+    state_key = "_private_data_commit"
+    previous_commit = st.session_state.get(state_key)
+    if previous_commit is None:
+        st.session_state[state_key] = commit_sha
+        return
+    if previous_commit == commit_sha:
+        return
+
+    sync_private_data.clear()
+    st.session_state[state_key] = commit_sha
+    st.rerun()
+
+
+refresh_private_data_if_changed()
+
 DIFFICULTY_MAP = {
     1: "BASIC", 2: "ADVANCED", 3: "EXPERT",
     4: "MASTER", 5: "Re:MASTER", 6: "UTAGE",
